@@ -5,6 +5,7 @@ require('dotenv').config();
 
 const { loadTargets, saveTargets, callGeminiApi, resolveDestinationUrl, checkWebsiteTarget, searchMovieOrManga, runWebsiteResearch, initScheduler } = require('./tracker');
 const { processAndSendMedia } = require('./downloader');
+const { performCheckin, initCheckinScheduler } = require('./userbot');
 
 // Validate required environment variables
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -310,6 +311,7 @@ app.post('/webhook/vite', async (req, res) => {
 const BOT_COMMANDS = [
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
+  { command: 'checkin', description: 'Điểm danh Userbot nhận xu: /checkin [@bot] [/lệnh]' },
   { command: 'ai', description: 'Kiểm tra trạng thái Google Gemini AI API' },
   { command: 'add', description: 'Thêm web mới vào danh sách theo dõi: /add <url>' },
   { command: 'del', description: 'Menu chọn bấm nút để xóa website nhanh' },
@@ -421,6 +423,55 @@ bot.command('ai', async (ctx) => {
       '2. API Key lấy từ <a href="https://aistudio.google.com/">Google AI Studio</a> chưa được kích hoạt hoặc đã hết quota.',
       '3. Cần vào Dokploy bấm <b>Redeploy</b> ứng dụng để cập nhật lại biến môi trường.'
     ].join('\n'), { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+  }
+});
+
+// Lệnh chạy điểm danh Userbot thủ công (/checkin, /diemdanh)
+bot.command(['checkin', 'diemdanh'], async (ctx) => {
+  const text = String(ctx.message?.text || '').trim();
+  const parts = text.split(/\s+/).slice(1);
+
+  let targetBot = process.env.TARGET_CHECKIN_BOT;
+  let customCommand = '/checkin';
+
+  if (parts.length > 0 && parts[0].startsWith('@')) {
+    targetBot = parts[0];
+    if (parts.length > 1) {
+      customCommand = parts.slice(1).join(' ');
+    }
+  } else if (parts.length > 0) {
+    customCommand = parts.join(' ');
+  }
+
+  if (!process.env.TELEGRAM_STRING_SESSION) {
+    return ctx.reply([
+      '❌ <b>Chưa cấu hình TELEGRAM_STRING_SESSION!</b>',
+      '',
+      '👉 Bạn cần đăng nhập lấy StringSession bằng cách chạy lệnh:',
+      '<code>node scripts/generate-session.js</code>',
+      'Sau đó dán chuỗi thu được vào biến <code>TELEGRAM_STRING_SESSION</code> trong file <code>.env</code>'
+    ].join('\n'), { parse_mode: 'HTML' });
+  }
+
+  const statusMsg = await ctx.reply(`🎁 Đang gửi lệnh "<code>${escapeHtml(customCommand)}</code>" tới <code>${escapeHtml(targetBot || 'Chưa đặt bot mục tiêu')}</code> từ Telegram Userbot...`, { parse_mode: 'HTML' });
+
+  const result = await performCheckin(targetBot, customCommand);
+  await ctx.deleteMessage(statusMsg.message_id).catch(() => {});
+
+  if (result.success) {
+    return ctx.reply([
+      '🎁 <b>[ĐIỂM DANH THÀNH CÔNG]</b>',
+      `🤖 <b>Bot mục tiêu:</b> <code>${escapeHtml(result.targetBot)}</code>`,
+      `💬 <b>Lệnh gửi:</b> <code>${escapeHtml(result.sentCommand)}</code>`,
+      '',
+      `📩 <b>Phản hồi từ Bot:</b>\n${escapeHtml(result.replyText)}`
+    ].join('\n'), { parse_mode: 'HTML' });
+  } else {
+    return ctx.reply([
+      '❌ <b>[ĐIỂM DANH THẤT BẠI]</b>',
+      `🤖 <b>Bot mục tiêu:</b> <code>${escapeHtml(result.targetBot || 'Chưa rõ')}</code>`,
+      `⚠️ <b>Lỗi:</b> <code>${escapeHtml(result.error)}</code>`
+    ].join('\n'), { parse_mode: 'HTML' });
   }
 });
 
@@ -991,6 +1042,7 @@ const server = app.listen(PORT, () => {
 bot.launch().then(() => {
   console.log('Telegraf bot launched in polling mode');
   initScheduler(bot, ADMIN_CHAT_IDS);
+  initCheckinScheduler(bot, ADMIN_CHAT_IDS);
 }).catch((err) => {
   console.error('Failed to launch Telegraf bot:', err);
 });
