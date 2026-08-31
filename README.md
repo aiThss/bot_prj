@@ -17,6 +17,7 @@ Telegram Bot chuyên nhận Webhook từ GitHub khi có Git Push (tóm tắt b�
 - `/list`: Xem danh sách & menu nút bấm tương tác.
 - `/research`: Chạy quét & kiểm tra ngay danh sách website.
 - `/getlink <url>`: Tải TikTok video HD không logo, ảnh slideshow và nhạc nền.
+- Chia sẻ nhanh: trong TikTok chọn **Chia sẻ → Telegram → chọn bot**, bot tự nhận link và tải ngay.
 - `/ping`: Kiểm tra độ phản hồi của bot.
 
 ## 🛠️ Biến môi trường (Environment Variables)
