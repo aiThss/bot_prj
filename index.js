@@ -335,6 +335,7 @@ const helpText = [
   '• 🧠 <b>AI Smart Search:</b> Tìm kiếm phim/truyện thông minh trên các trang web cụ thể.',
   '• 📥 <b>Telegram Media Downloader:</b> Tải trực tiếp video MP4 hoặc trọn bộ album ảnh chap truyện về Telegram chat.',
   '• 🎵 <b>TikTok GetLink:</b> Tải video HD không logo; tải ảnh slideshow và nhạc nền gốc về Telegram.',
+  '• 📲 <b>Tải nhanh TikTok:</b> Từ TikTok bấm Chia sẻ → Telegram → chọn bot; bot tự nhận link và tải ngay.',
   '',
   '========================================',
   '🔍 <b>2. HƯỚNG DẪN TÌM KIẾM PHIM / TRUYỆN (/search, /find, /tim):</b>',
