@@ -16,7 +16,7 @@ Telegram Bot chuyên nhận Webhook từ GitHub khi có Git Push (tóm tắt b�
 - `/del`: Hiện nút bấm (bubbles) chọn xóa website nhanh.
 - `/list`: Xem danh sách & menu nút bấm tương tác.
 - `/research`: Chạy quét & kiểm tra ngay danh sách website.
-- `/id`: Xem Chat ID Telegram của bạn.
+- `/getlink <url>`: Tải TikTok video HD không logo, ảnh slideshow và nhạc nền.
 - `/ping`: Kiểm tra độ phản hồi của bot.
 
 ## 🛠️ Biến môi trường (Environment Variables)
