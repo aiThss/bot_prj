@@ -1018,7 +1018,17 @@ bot.action('act:del_menu', async (ctx) => {
   });
 });
 
-// Xử lý ForceReply tin nhắn
+// Tự động nhận link TikTok được chia sẻ trực tiếp từ menu Share của điện thoại.
+function extractTikTokUrl(text) {
+  const candidates = String(text || '').split(/\s+/);
+  for (const candidate of candidates) {
+    const cleanUrl = candidate.replace(/[),.;!?]+$/, '');
+    if (isTikTokUrl(cleanUrl)) return cleanUrl;
+  }
+  return null;
+}
+
+// Xử lý ForceReply và link TikTok được gửi trực tiếp
 bot.on('text', async (ctx, next) => {
   const replyText = String(ctx.message?.reply_to_message?.text || '').trim();
   const inputText = String(ctx.message?.text || '').trim();
@@ -1037,6 +1047,13 @@ bot.on('text', async (ctx, next) => {
     return isTikTokUrl(inputText)
       ? processAndSendTikTok(ctx, inputText)
       : processAndSendMedia(ctx, inputText);
+  }
+
+  // Khi chọn Share -> Telegram -> chat bot, Telegram gửi URL như text bình thường.
+  // Tự tải ngay khi bắt được link TikTok, không cần người dùng gõ /getlink.
+  if (!replyText && !inputText.startsWith('/')) {
+    const sharedTikTokUrl = extractTikTokUrl(inputText);
+    if (sharedTikTokUrl) return processAndSendTikTok(ctx, sharedTikTokUrl);
   }
 
   if (replyText === GETLINK_INPUT_PROMPT) {
