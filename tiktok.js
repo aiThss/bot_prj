@@ -52,6 +52,11 @@ function safeTitle(value) {
     .slice(0, 100) || 'TikTok Media';
 }
 
+function normalizeTikTokUsername(value) {
+  const username = String(value || '').trim().replace(/^@/, '');
+  return /^[A-Za-z0-9._-]+$/.test(username) ? username : '';
+}
+
 async function resolveTikTokMedia(inputUrl) {
   const url = normalizeTikTokUrl(inputUrl);
   if (!url) {
@@ -79,6 +84,9 @@ async function resolveTikTokMedia(inputUrl) {
       : [];
     const videoUrl = absoluteUrl(data.hdplay) || absoluteUrl(data.play);
     const musicUrl = absoluteUrl(data.music_info?.play || data.music);
+    const authorUsername = normalizeTikTokUsername(
+      data.author?.unique_id || data.author?.username || data.author?.nickname
+    );
 
     if (images.length > 0) {
       return {
@@ -87,6 +95,7 @@ async function resolveTikTokMedia(inputUrl) {
         url,
         title: safeTitle(data.title || 'TikTok Slideshow'),
         author: safeTitle(data.author?.nickname || ''),
+        authorUsername,
         images,
         musicUrl,
         musicTitle: data.music_info?.title || ''
@@ -100,6 +109,7 @@ async function resolveTikTokMedia(inputUrl) {
         url,
         title: safeTitle(data.title || 'TikTok Video'),
         author: safeTitle(data.author?.nickname || ''),
+        authorUsername,
         videoUrl,
         musicUrl
       };
@@ -159,8 +169,10 @@ async function removeTempFiles(files) {
 }
 
 function sourceCaption(media, typeLabel) {
-  const author = media.author ? `\\n👤 <b>@${escapeHtml(media.author)}</b>` : '';
-  return `📥 <b>${escapeHtml(typeLabel)}</b>${author}\\n🔗 <a href="${escapeHtml(media.url)}">Mở video TikTok</a>`;
+  const author = media.authorUsername
+    ? `\n👤 <a href="https://www.tiktok.com/@${media.authorUsername}">@${escapeHtml(media.authorUsername)}</a>`
+    : media.author ? `\n👤 <b>${escapeHtml(media.author)}</b>` : '';
+  return `📥 <b>${escapeHtml(typeLabel)}</b>${author}\n🔗 <a href="${escapeHtml(media.url)}">Mở video TikTok</a>`;
 }
 
 async function processAndSendTikTok(ctx, targetUrl) {
