@@ -5,6 +5,7 @@ require('dotenv').config();
 
 const { loadTargets, saveTargets, callGeminiApi, resolveDestinationUrl, checkWebsiteTarget, searchMovieOrManga, runWebsiteResearch, initScheduler } = require('./tracker');
 const { processAndSendMedia } = require('./downloader');
+const { isTikTokUrl, processAndSendTikTok } = require('./tiktok');
 const { performCheckin, initCheckinScheduler } = require('./userbot');
 
 // Validate required environment variables
@@ -311,6 +312,7 @@ app.post('/webhook/vite', async (req, res) => {
 const BOT_COMMANDS = [
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
+  { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
   { command: 'checkin', description: 'Điểm danh Userbot nhận xu: /checkin [@bot] [/lệnh]' },
   { command: 'ai', description: 'Kiểm tra trạng thái Google Gemini AI API' },
   { command: 'add', description: 'Thêm web mới vào danh sách theo dõi: /add <url>' },
@@ -332,6 +334,7 @@ const helpText = [
   '• ⏰ <b>Research Website Hàng Ngày (07:00 AM):</b> Tự động kiểm tra danh sách web phim/truyện, báo trạng thái ONLINE/OFFLINE, tìm domain mới khi bị sập và trích xuất tập mới.',
   '• 🧠 <b>AI Smart Search:</b> Tìm kiếm phim/truyện thông minh trên các trang web cụ thể.',
   '• 📥 <b>Telegram Media Downloader:</b> Tải trực tiếp video MP4 hoặc trọn bộ album ảnh chap truyện về Telegram chat.',
+  '• 🎵 <b>TikTok GetLink:</b> Tải video HD không logo; tải ảnh slideshow và nhạc nền gốc về Telegram.',
   '',
   '========================================',
   '🔍 <b>2. HƯỚNG DẪN TÌM KIẾM PHIM / TRUYỆN (/search, /find, /tim):</b>',
@@ -483,11 +486,16 @@ bot.command('research', async (ctx) => {
 
 // Lệnh Tải Media Trực Tiếp về Telegram (/dl, /download, /tai)
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
+const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
 
-async function handleDownloadCommand(ctx) {
+function getCommandArgument(ctx) {
   const text = String(ctx.message?.text || '').trim();
   const firstSpaceIndex = text.indexOf(' ');
-  const urlArg = firstSpaceIndex === -1 ? '' : text.slice(firstSpaceIndex + 1).trim();
+  return firstSpaceIndex === -1 ? '' : text.slice(firstSpaceIndex + 1).trim();
+}
+
+async function handleDownloadCommand(ctx) {
+  const urlArg = getCommandArgument(ctx);
 
   if (!urlArg) {
     return ctx.reply(DOWNLOAD_INPUT_PROMPT, {
@@ -499,12 +507,37 @@ async function handleDownloadCommand(ctx) {
     });
   }
 
+  if (isTikTokUrl(urlArg)) {
+    return processAndSendTikTok(ctx, urlArg);
+  }
+
   return processAndSendMedia(ctx, urlArg);
+}
+
+async function handleGetLinkCommand(ctx) {
+  const urlArg = getCommandArgument(ctx);
+
+  if (!urlArg) {
+    return ctx.reply(GETLINK_INPUT_PROMPT, {
+      reply_markup: {
+        force_reply: true,
+        selective: true,
+        input_field_placeholder: 'Ví dụ: https://www.tiktok.com/@user/video/123...'
+      }
+    });
+  }
+
+  if (!isTikTokUrl(urlArg)) {
+    return ctx.reply('⚠️ Lệnh /getlink chỉ nhận link TikTok.');
+  }
+
+  return processAndSendTikTok(ctx, urlArg);
 }
 
 bot.command('download', handleDownloadCommand);
 bot.command('dl', handleDownloadCommand);
 bot.command('tai', handleDownloadCommand);
+bot.command('getlink', handleGetLinkCommand);
 
 // AI Dự đoán từ khóa & Tìm kiếm Phim/Truyện thông minh trên Web Cụ Thể
 const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
@@ -1001,7 +1034,19 @@ bot.on('text', async (ctx, next) => {
     if (!inputText || inputText.startsWith('/')) {
       return ctx.reply('⚠️ Hãy nhập link phim/truyện cần tải.');
     }
-    return processAndSendMedia(ctx, inputText);
+    return isTikTokUrl(inputText)
+      ? processAndSendTikTok(ctx, inputText)
+      : processAndSendMedia(ctx, inputText);
+  }
+
+  if (replyText === GETLINK_INPUT_PROMPT) {
+    if (!inputText || inputText.startsWith('/')) {
+      return ctx.reply('⚠️ Hãy nhập link TikTok cần tải.');
+    }
+    if (!isTikTokUrl(inputText)) {
+      return ctx.reply('⚠️ Link này không phải link TikTok hợp lệ.');
+    }
+    return processAndSendTikTok(ctx, inputText);
   }
 
   if (replyText === SEARCH_TITLE_PROMPT) {
