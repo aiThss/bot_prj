@@ -310,6 +310,7 @@ app.post('/webhook/vite', async (req, res) => {
 
 // Bot Command Menu & Handlers
 const BOT_COMMANDS = [
+  { command: 'apk', description: 'Gửi file cài đặt APK TikDownloader về điện thoại' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
   { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
@@ -539,6 +540,47 @@ bot.command('download', handleDownloadCommand);
 bot.command('dl', handleDownloadCommand);
 bot.command('tai', handleDownloadCommand);
 bot.command('getlink', handleGetLinkCommand);
+
+// Lệnh gửi file APK TikDownloader cho người dùng (/apk, /getapk)
+async function handleApkCommand(ctx) {
+  const statusMsg = await ctx.reply('📦 Đang tìm bản APK TikDownloader mới nhất để gửi cho bạn...');
+  const apkPaths = [
+    path.join(__dirname, '..', 'Download tiktok', 'TikDownloader-v1.0.0.apk'),
+    path.join(__dirname, '..', 'Download tiktok', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
+    path.join(__dirname, '..', 'Download tiktok', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
+  ];
+
+  let targetApk = null;
+  for (const p of apkPaths) {
+    if (fs.existsSync(p)) {
+      targetApk = p;
+      break;
+    }
+  }
+
+  if (!targetApk) {
+    return ctx.reply('⚠️ Không tìm thấy file APK nào trong thư mục Download tiktok.');
+  }
+
+  try {
+    const stats = fs.statSync(targetApk);
+    const sizeMb = (stats.size / (1024 * 1024)).toFixed(1);
+    await ctx.replyWithDocument(
+      { source: targetApk, filename: path.basename(targetApk) },
+      {
+        caption: `📱 <b>TikDownloader APK (${sizeMb} MB)</b>\n\n⚡ Bản cài đặt ứng dụng Android tự động bắt link TikTok khi copy.\n📥 Hãy tải về và cài đặt trực tiếp trên điện thoại!`,
+        parse_mode: 'HTML'
+      }
+    );
+    await ctx.deleteMessage(statusMsg.message_id).catch(() => {});
+  } catch (err) {
+    console.error('Lỗi gửi file APK:', err);
+    await ctx.reply(`❌ Không thể gửi file APK: ${err.message}`);
+  }
+}
+
+bot.command(['apk', 'getapk'], handleApkCommand);
+
 
 // AI Dự đoán từ khóa & Tìm kiếm Phim/Truyện thông minh trên Web Cụ Thể
 const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
