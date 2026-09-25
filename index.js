@@ -545,6 +545,7 @@ bot.command('getlink', handleGetLinkCommand);
 async function handleApkCommand(ctx) {
   const statusMsg = await ctx.reply('📦 Đang tìm bản APK TikDownloader mới nhất để gửi cho bạn...');
   const apkPaths = [
+    path.join(__dirname, '..', 'Download tiktok', 'TikDownloader-v1.0.1.apk'),
     path.join(__dirname, '..', 'Download tiktok', 'TikDownloader-v1.0.0.apk'),
     path.join(__dirname, '..', 'Download tiktok', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
     path.join(__dirname, '..', 'Download tiktok', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk')
