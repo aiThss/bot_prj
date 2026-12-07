@@ -1,0 +1,400 @@
+import * as cheerio from 'cheerio';
+import { escapeHtml, fetchWithTimeout, sendMessage } from './telegram.js';
+
+const TARGETS_KV_KEY = 'tracked_targets';
+
+const BROWSER_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'Accept-Language': 'vi,en-US;q=0.9,en;q=0.8'
+};
+
+export async function loadTargets(env) {
+  if (!env.BOT_KV) return [];
+  try {
+    const data = await env.BOT_KV.get(TARGETS_KV_KEY, 'json');
+    return Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.error('Lỗi đọc targets từ KV:', err.message);
+    return [];
+  }
+}
+
+export async function saveTargets(env, targets) {
+  if (!env.BOT_KV) return false;
+  try {
+    await env.BOT_KV.put(TARGETS_KV_KEY, JSON.stringify(targets));
+    return true;
+  } catch (err) {
+    console.error('Lỗi lưu targets vào KV:', err.message);
+    return false;
+  }
+}
+
+export async function callGeminiApi(env, prompt) {
+  const apiKey = env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return { success: false, error: 'GEMINI_API_KEY chưa được cấu hình trong Cloudflare Worker Secrets.' };
+  }
+
+  try {
+    const listRes = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
+      {},
+      8000
+    );
+    const listData = await listRes.json().catch(() => ({}));
+    if (!listRes.ok) {
+      throw new Error(listData?.error?.message || `HTTP ${listRes.status}`);
+    }
+
+    const availableModels = listData?.models || [];
+    const validModels = availableModels
+      .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+      .map((m) => m.name.replace(/^models\//, ''));
+
+    if (validModels.length === 0) {
+      return { success: false, error: 'API Key không có quyền truy cập mô hình generateContent nào từ Google.' };
+    }
+
+    const preferredModel = (env.GEMINI_MODEL || 'gemini-flash-preview').toLowerCase();
+    const previewFlashModels = validModels.filter((model) => {
+      const normalized = model.toLowerCase();
+      return normalized === preferredModel || (normalized.includes('flash') && normalized.includes('preview'));
+    });
+    const otherFlashModels = validModels.filter(
+      (model) => !previewFlashModels.includes(model) && model.toLowerCase().includes('flash')
+    );
+    const fallbackModels = validModels.filter(
+      (model) => !previewFlashModels.includes(model) && !otherFlashModels.includes(model)
+    );
+    const orderedModels = [...new Set([...previewFlashModels, ...otherFlashModels, ...fallbackModels])];
+
+    let lastError = '';
+    for (const targetModel of orderedModels.slice(0, 6)) {
+      try {
+        const response = await fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+          },
+          12000
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          lastError = data?.error?.message || `HTTP ${response.status}`;
+          continue;
+        }
+        const generatedText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (generatedText) {
+          return { success: true, text: generatedText.trim(), model: targetModel };
+        }
+      } catch (err) {
+        lastError = err.message;
+      }
+    }
+
+    return { success: false, error: lastError || 'Tất cả model Gemini khả dụng đều dính Rate Limit.' };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+export async function resolveDestinationUrl(inputUrl) {
+  let target = String(inputUrl || '').trim();
+  if (!target) return null;
+  if (!/^https?:\/\//i.test(target)) target = 'https://' + target;
+  try {
+    const res = await fetchWithTimeout(target, { headers: BROWSER_HEADERS, redirect: 'follow' }, 15000);
+    return res.url || target;
+  } catch (_) {
+    return target;
+  }
+}
+
+async function searchLatestMirrorDomain(searchKeyword) {
+  try {
+    const res = await fetchWithTimeout(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(searchKeyword)}`,
+      { headers: BROWSER_HEADERS },
+      15000
+    );
+    const $ = cheerio.load(await res.text());
+    const discoveredUrls = [];
+    $('.result__a, .result-link').each((_, element) => {
+      const rawHref = $(element).attr('href');
+      if (!rawHref) return;
+      try {
+        const parsedUrl = new URL(rawHref, 'https://duckduckgo.com');
+        const uddg = parsedUrl.searchParams.get('uddg');
+        const finalUrl = uddg ? decodeURIComponent(uddg) : parsedUrl.href;
+        if (/^https?:\/\//i.test(finalUrl) && !finalUrl.includes('duckduckgo.com')) {
+          discoveredUrls.push(finalUrl);
+        }
+      } catch (_) {}
+    });
+    return discoveredUrls.slice(0, 3);
+  } catch (_) {
+    return [];
+  }
+}
+
+async function searchDirectOnSite(baseUrl, query) {
+  const results = [];
+  const encodedQuery = encodeURIComponent(query);
+  const cleanBase = baseUrl.replace(/\/$/, '');
+  const searchUrls = [
+    `${cleanBase}/?s=${encodedQuery}`,
+    `${cleanBase}/tim-kiem?q=${encodedQuery}`,
+    `${cleanBase}/search?keyword=${encodedQuery}`,
+    `${cleanBase}/tim-truyen?keyword=${encodedQuery}`
+  ];
+
+  for (const searchUrl of searchUrls) {
+    try {
+      const response = await fetchWithTimeout(searchUrl, { headers: BROWSER_HEADERS, redirect: 'follow' }, 12000);
+      if (!response.ok) continue;
+      const resolvedUrl = response.url || baseUrl;
+      const $ = cheerio.load(await response.text());
+
+      const items = [];
+      const seen = new Set();
+      $('a[href]').each((_, el) => {
+        const text = $(el).text().replace(/\s+/g, ' ').trim();
+        const href = $(el).attr('href');
+        if (!text || !href || href.startsWith('#') || href.startsWith('javascript:')) return;
+        const lowerText = text.toLowerCase();
+        const lowerQuery = query.toLowerCase();
+        const words = lowerQuery.split(/\s+/).filter((w) => w.length > 1);
+        const matchesQuery = lowerText.includes(lowerQuery) || (words.length > 0 && words.every((w) => lowerText.includes(w)));
+        if (matchesQuery && text.length < 80) {
+          try {
+            const absUrl = new URL(href, resolvedUrl).href;
+            if (!seen.has(absUrl)) {
+              seen.add(absUrl);
+              items.push({ title: text, url: absUrl });
+            }
+          } catch (_) {}
+        }
+      });
+
+      if (items.length > 0) {
+        results.push(...items.slice(0, 5));
+        break;
+      }
+    } catch (_) {}
+  }
+
+  return results;
+}
+
+export async function searchMovieOrManga(env, query, siteFilter = null) {
+  let searchKeyword = query.trim();
+  const allTargets = (await loadTargets(env)).filter((t) => t.enabled !== false);
+  let selectedTargets = allTargets;
+
+  if (siteFilter) {
+    const filterLower = siteFilter.toLowerCase();
+    const matched = allTargets.filter(
+      (t) =>
+        t.id.toLowerCase() === filterLower ||
+        t.name.toLowerCase().includes(filterLower) ||
+        t.url.toLowerCase().includes(filterLower)
+    );
+    if (matched.length > 0) selectedTargets = matched;
+  }
+
+  const prompt = `Bạn là một AI chuyên môn tìm kiếm phim và truyện. Người dùng nhập từ khóa tìm kiếm: "${query}".
+Hãy đưa ra 1 cụm từ khóa tiếng Việt chuẩn nhất để tìm kiếm tập phim hoặc chương truyện mới nhất trên các trang web phim/truyện.
+Chỉ trả về duy nhất chuỗi từ khóa tìm kiếm tối ưu nhất (tối đa 8 từ), không giải thích.`;
+
+  const aiResult = await callGeminiApi(env, prompt);
+  if (aiResult.success && aiResult.text) {
+    searchKeyword = aiResult.text.replace(/^["']|["']$/g, '');
+  }
+
+  const results = [];
+  const seenUrls = new Set();
+
+  for (const target of selectedTargets) {
+    const resolvedBaseUrl = await resolveDestinationUrl(target.url);
+    let hostname = resolvedBaseUrl;
+    try { hostname = new URL(resolvedBaseUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+
+    const directResults = await searchDirectOnSite(resolvedBaseUrl, query);
+    directResults.forEach((item) => {
+      if (!seenUrls.has(item.url)) {
+        seenUrls.add(item.url);
+        results.push({
+          siteName: target.name,
+          title: item.title,
+          url: item.url,
+          snippet: `Trích xuất trực tiếp từ ${target.name} (${hostname})`
+        });
+      }
+    });
+
+    const queriesToTry = [`site:${hostname} ${query}`, `site:${hostname} ${searchKeyword}`];
+    for (const qStr of queriesToTry) {
+      try {
+        const res = await fetchWithTimeout(
+          `https://html.duckduckgo.com/html/?q=${encodeURIComponent(qStr)}`,
+          { headers: BROWSER_HEADERS },
+          12000
+        );
+        const $ = cheerio.load(await res.text());
+        $('.result, .results_links').each((_, element) => {
+          const linkEl = $(element).find('.result__a, .result-link').first();
+          const title = linkEl.text().replace(/\s+/g, ' ').trim();
+          const rawHref = linkEl.attr('href');
+          const snippet = $(element).find('.result__snippet, .result-snippet').first().text().replace(/\s+/g, ' ').trim();
+          if (!rawHref || !title) return;
+          try {
+            const parsedUrl = new URL(rawHref, 'https://duckduckgo.com');
+            const uddg = parsedUrl.searchParams.get('uddg');
+            const finalUrl = uddg ? decodeURIComponent(uddg) : parsedUrl.href;
+            if (/^https?:\/\//i.test(finalUrl) && !finalUrl.includes('duckduckgo.com') && !seenUrls.has(finalUrl)) {
+              seenUrls.add(finalUrl);
+              results.push({ siteName: target.name, title, url: finalUrl, snippet });
+            }
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+  }
+
+  if (results.length === 0) {
+    try {
+      const fallbackQuery = `${query} xem phim đọc truyện vietsub`;
+      const res = await fetchWithTimeout(
+        `https://html.duckduckgo.com/html/?q=${encodeURIComponent(fallbackQuery)}`,
+        { headers: BROWSER_HEADERS },
+        12000
+      );
+      const $ = cheerio.load(await res.text());
+      $('.result, .results_links').each((_, element) => {
+        const linkEl = $(element).find('.result__a, .result-link').first();
+        const title = linkEl.text().replace(/\s+/g, ' ').trim();
+        const rawHref = linkEl.attr('href');
+        const snippet = $(element).find('.result__snippet, .result-snippet').first().text().replace(/\s+/g, ' ').trim();
+        if (!rawHref || !title) return;
+        try {
+          const parsedUrl = new URL(rawHref, 'https://duckduckgo.com');
+          const uddg = parsedUrl.searchParams.get('uddg');
+          const finalUrl = uddg ? decodeURIComponent(uddg) : parsedUrl.href;
+          if (/^https?:\/\//i.test(finalUrl) && !finalUrl.includes('duckduckgo.com') && !seenUrls.has(finalUrl)) {
+            seenUrls.add(finalUrl);
+            results.push({ siteName: 'Web Search', title, url: finalUrl, snippet });
+          }
+        } catch (_) {}
+      });
+    } catch (_) {}
+  }
+
+  return {
+    originalQuery: query,
+    predictedKeyword: searchKeyword,
+    siteFilter,
+    results: results.slice(0, 8)
+  };
+}
+
+export async function checkWebsiteTarget(target) {
+  const resolvedBaseUrl = await resolveDestinationUrl(target.url);
+  const result = {
+    name: target.name,
+    originalUrl: target.url,
+    status: 'UNKNOWN',
+    finalUrl: resolvedBaseUrl,
+    latestUpdates: [],
+    suggestedMirrors: [],
+    errorMsg: null
+  };
+
+  try {
+    const res = await fetchWithTimeout(resolvedBaseUrl, { headers: BROWSER_HEADERS, redirect: 'follow' }, 15000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const resolvedUrl = res.url || resolvedBaseUrl;
+    result.finalUrl = resolvedUrl;
+    result.status = 'ONLINE';
+
+    const $ = cheerio.load(await res.text());
+    const updates = [];
+    const seen = new Set();
+    $('a[href]').each((_, el) => {
+      const text = $(el).text().replace(/\s+/g, ' ').trim();
+      const href = $(el).attr('href');
+      if (text && href && /(tập|chap|chương|episode|season|\b\d+\b)/i.test(text) && text.length < 60) {
+        try {
+          const absUrl = new URL(href, resolvedUrl).href;
+          if (!seen.has(absUrl)) {
+            seen.add(absUrl);
+            updates.push({ title: text, url: absUrl });
+          }
+        } catch (_) {}
+      }
+    });
+    result.latestUpdates = updates.slice(0, 4);
+  } catch (error) {
+    result.status = 'OFFLINE';
+    result.errorMsg = error.message || 'Không thể truy cập';
+    if (target.searchKeyword) {
+      result.suggestedMirrors = await searchLatestMirrorDomain(target.searchKeyword);
+    }
+  }
+
+  return result;
+}
+
+export async function runWebsiteResearch(env, chatIds) {
+  const targets = (await loadTargets(env)).filter((t) => t.enabled !== false);
+  if (targets.length === 0) return;
+
+  const nowStr = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' });
+  const lines = [
+    '🌐 <b>[BÁO CÁO CẬP NHẬT WEBSITE HÀNG NGÀY - 07:00 AM]</b>',
+    `🕒 <i>Thời gian thực hiện: ${nowStr}</i>`,
+    ''
+  ];
+
+  for (const target of targets) {
+    lines.push(`📌 <b>${escapeHtml(target.name)}</b>`);
+    const res = await checkWebsiteTarget(target);
+    if (res.status === 'ONLINE') {
+      lines.push('• <b>Trạng thái:</b> 🟢 <code>ONLINE</code>');
+      lines.push(`• <b>URL:</b> <a href="${escapeHtml(res.finalUrl)}">${escapeHtml(res.finalUrl)}</a>`);
+      if (res.latestUpdates.length > 0) {
+        lines.push('• <b>Cập nhật mới nhất:</b>');
+        res.latestUpdates.forEach((item) => {
+          lines.push(`  - <a href="${escapeHtml(item.url)}">${escapeHtml(item.title)}</a>`);
+        });
+      } else {
+        lines.push('• <i>Không trích xuất được bài mới tự động.</i>');
+      }
+    } else {
+      lines.push(`• <b>Trạng thái:</b> 🔴 <code>OFFLINE / BỊ SẬP</code> (${escapeHtml(res.errorMsg)})`);
+      lines.push(`• <b>URL cũ:</b> <code>${escapeHtml(res.originalUrl)}</code>`);
+      if (res.suggestedMirrors.length > 0) {
+        lines.push('• 🔄 <b>Gợi ý domain thay thế mới phát hiện:</b>');
+        res.suggestedMirrors.forEach((mirror) => {
+          lines.push(`  - <a href="${escapeHtml(mirror)}">${escapeHtml(mirror)}</a>`);
+        });
+      } else {
+        lines.push('• ⚠️ <i>Chưa tìm thấy domain thay thế tự động.</i>');
+      }
+    }
+    lines.push('');
+  }
+
+  const messageText = lines.join('\n').slice(0, 4000);
+  await Promise.allSettled(
+    chatIds.map((chatId) =>
+      sendMessage(env, chatId, messageText, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true }
+      })
+    )
+  );
+}

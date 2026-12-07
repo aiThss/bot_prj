@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "node --watch index.js"
+    "dev": "node --watch index.js",
+    "dev:worker": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "checkin": "node scripts/run-checkin.js"
   },
   "keywords": [
     "telegram",
@@ -26,5 +29,8 @@
     "node-cron": "^4.6.0",
     "telegraf": "^4.16.3",
     "telegram": "^2.26.22"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }

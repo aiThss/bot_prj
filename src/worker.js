@@ -1,0 +1,727 @@
+import {
+  escapeHtml,
+  getAdminChatIds,
+  telegramApi,
+  sendMessage,
+  deleteMessage,
+  answerCallbackQuery,
+  editMessageText,
+  editMessageReplyMarkup
+} from './telegram.js';
+import {
+  loadTargets,
+  saveTargets,
+  callGeminiApi,
+  resolveDestinationUrl,
+  searchMovieOrManga,
+  runWebsiteResearch
+} from './tracker.js';
+import { processAndSendMedia } from './downloader.js';
+import { isTikTokUrl, processAndSendTikTok } from './tiktok.js';
+
+const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
+const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
+const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
+const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm vào danh sách theo dõi:';
+
+const BOT_COMMANDS = [
+  { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
+  { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
+  { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
+  { command: 'checkin', description: 'Thông tin lịch điểm danh Userbot (GitHub Actions)' },
+  { command: 'ai', description: 'Kiểm tra trạng thái Google Gemini AI API' },
+  { command: 'add', description: 'Thêm web mới vào danh sách theo dõi: /add <url>' },
+  { command: 'del', description: 'Menu chọn bấm nút để xóa website nhanh' },
+  { command: 'list', description: 'Xem danh sách & menu tương tác website' },
+  { command: 'research', description: 'Quét & kiểm tra ngay danh sách website' },
+  { command: 'id', description: 'Xem Telegram Chat ID của bạn' },
+  { command: 'ping', description: 'Kiểm tra phản hồi bot' },
+  { command: 'help', description: 'Hướng dẫn sử dụng bot' }
+];
+
+const HELP_TEXT = [
+  '🤖 <b>Project & Website Research Bot - Hướng Dẫn Sử Dụng</b>',
+  '========================================',
+  '',
+  '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
+  '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
+  '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
+  '• ⏰ <b>Research Website Hàng Ngày (07:00 AM):</b> Quét danh sách web phim/truyện tự động qua Cloudflare Cron.',
+  '• 🧠 <b>AI Smart Search:</b> Tìm phim/truyện thông minh (<code>/search</code>, <code>/find</code>, <code>/tim</code>).',
+  '• 📥 <b>Media Downloader:</b> Tải video MP4 hoặc album ảnh chap truyện (<code>/dl &lt;url&gt;</code>).',
+  '• 🎵 <b>TikTok GetLink:</b> Gửi trực tiếp link TikTok hoặc dùng <code>/getlink &lt;url&gt;</code>.',
+  '• 🎁 <b>Userbot Điểm Danh:</b> Tự động chạy mỗi sáng lúc 08:00 AM qua GitHub Actions Cron.',
+  '',
+  '🌐 <b>2. QUẢN LÝ WEBSITE:</b>',
+  '• <code>/list</code> — Xem danh sách web theo dõi & menu nút bấm',
+  '• <code>/add &lt;url&gt;</code> — Thêm web mới',
+  '• <code>/del</code> — Xóa web nhanh',
+  '• <code>/research</code> — Quét báo cáo ngay',
+  '• <code>/ai</code> — Kiểm tra Google Gemini API',
+  '• <code>/id</code> | <code>/ping</code>'
+].join('\n');
+
+function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8' }
+  });
+}
+
+function base64UrlEncode(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+// ----------------------------------------------------
+// HTTP Webhook Handlers
+// ----------------------------------------------------
+async function summarizeCommits(env, commits) {
+  const commitDetails = commits.map((c, i) => {
+    const shortHash = c.id?.substring(0, 7) || 'unknown';
+    const author = c.author?.name || 'Unknown';
+    const message = c.message || 'No commit message';
+    return `Commit #${i + 1}:\n- Hash: ${shortHash}\n- Tác giả: ${author}\n- Nội dung: ${message}`;
+  }).join('\n\n');
+
+  const prompt = `Bạn là một AI trợ lý phát triển phần mềm chuyên nghiệp. Dưới đây là thông tin về các commit mới được push lên repository:
+${commitDetails}
+
+Hãy tóm tắt các thay đổi từ các commit trên một cách thông minh, ngắn gọn và súc tích bằng tiếng Việt.
+Yêu cầu định dạng kết quả trả về:
+1. Viết hoàn toàn bằng tiếng Việt.
+2. Sử dụng các emoji phù hợp để trực quan hóa thông tin.
+3. Chỉ sử dụng các thẻ HTML được Telegram hỗ trợ: <b>, <i>, <code>, <a>. Tuyệt đối không dùng cú pháp markdown như **, *, [link](url) hay backticks, hãy chuyển đổi chúng hoàn toàn sang các thẻ HTML tương ứng. Nếu tạo link, hãy dùng thẻ <a href="url">text</a>.
+4. Đưa ra phần tóm tắt ngắn gọn của các thay đổi chính (ví dụ: sửa lỗi gì, thêm tính năng gì, ảnh hưởng gì).`;
+
+  const res = await callGeminiApi(env, prompt);
+  return res.success && res.text ? res.text : null;
+}
+
+async function handleGithubWebhook(request, env) {
+  const githubEvent = request.headers.get('x-github-event');
+  if (githubEvent === 'ping') return jsonResponse({ message: 'pong' });
+
+  const payload = await request.json().catch(() => ({}));
+  const ref = payload.ref || '';
+  const branch = ref.replace('refs/heads/', '') || 'unknown-branch';
+  const repoName = payload.repository?.name || 'Unknown Repository';
+  const repoUrl = payload.repository?.html_url || '';
+  const pusherName = payload.pusher?.name || payload.pusher?.username || 'Unknown Pusher';
+  const commits = payload.commits || [];
+
+  if (commits.length === 0) return jsonResponse({ message: 'No commits to process' });
+
+  try {
+    const summaryText = await summarizeCommits(env, commits);
+    let telegramMessage = `🛠️ <b>[Git Push] ${escapeHtml(repoName)}</b>\n`;
+    telegramMessage += `🌿 <b>Branch:</b> <code>${escapeHtml(branch)}</code>\n`;
+    telegramMessage += `👤 <b>Người đẩy:</b> ${escapeHtml(pusherName)}\n\n`;
+
+    if (summaryText) {
+      telegramMessage += `🤖 <b>Tóm tắt thay đổi (AI):</b>\n${summaryText}\n\n`;
+    } else {
+      telegramMessage += '📝 <b>Danh sách commits:</b>\n';
+      commits.forEach((commit) => {
+        const shortHash = commit.id?.substring(0, 7) || 'unknown';
+        const author = commit.author?.name || 'Unknown';
+        const message = commit.message?.split('\n')[0] || 'No commit message';
+        const url = commit.url || '';
+        telegramMessage += url
+          ? `• <a href="${url}">${shortHash}</a> - <b>${escapeHtml(author)}</b>: ${escapeHtml(message)}\n`
+          : `• <code>${shortHash}</code> - <b>${escapeHtml(author)}</b>: ${escapeHtml(message)}\n`;
+      });
+      telegramMessage += '\n';
+    }
+
+    if (repoUrl) {
+      telegramMessage += `🔗 <a href="${repoUrl}">Xem chi tiết trên Repository</a>`;
+    }
+
+    const adminIds = getAdminChatIds(env);
+    await Promise.all(adminIds.map((chatId) => sendMessage(env, chatId, telegramMessage, { parse_mode: 'HTML' })));
+    return jsonResponse({ success: true, message: 'GitHub push notification sent to Telegram' });
+  } catch (error) {
+    return jsonResponse({ error: 'Failed to send Telegram notification: ' + error.message }, 500);
+  }
+}
+
+async function handleDokployWebhook(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const title = body.title || body.applicationName || body.name || 'Dokploy Notification';
+  const message = body.message || body.description || body.details || '';
+  const status = String(body.status || '').toLowerCase();
+  const timestamp = body.timestamp || new Date();
+
+  if (!title && !message) return jsonResponse({ error: 'Missing title and message in payload' }, 400);
+
+  try {
+    let timeStr = '';
+    try {
+      timeStr = new Date(timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' });
+    } catch (_) {
+      timeStr = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' });
+    }
+
+    let icon = 'ℹ️';
+    const lowerTitle = String(title).toLowerCase();
+    const lowerMessage = String(message).toLowerCase();
+    if (status === 'success' || lowerTitle.includes('success') || lowerTitle.includes('thành công') || lowerMessage.includes('success')) icon = '🚀';
+    else if (status === 'error' || status === 'failed' || lowerTitle.includes('fail') || lowerTitle.includes('lỗi') || lowerTitle.includes('error') || lowerMessage.includes('error')) icon = '❌';
+    else if (lowerTitle.includes('restart') || lowerTitle.includes('khởi động lại')) icon = '🔄';
+    else if (lowerTitle.includes('warning') || lowerTitle.includes('cảnh báo')) icon = '⚠️';
+
+    let telegramMessage = `${icon} <b>[Dokploy Deployment] ${escapeHtml(title)}</b>\n\n`;
+    if (message) telegramMessage += `📝 <b>Chi tiết:</b>\n${escapeHtml(message)}\n\n`;
+    telegramMessage += `🕒 <b>Thời gian:</b> ${timeStr}`;
+
+    const adminIds = getAdminChatIds(env);
+    await Promise.all(adminIds.map((chatId) => sendMessage(env, chatId, telegramMessage, { parse_mode: 'HTML' })));
+    return jsonResponse({ success: true, message: 'Dokploy notification sent to Telegram' });
+  } catch (error) {
+    return jsonResponse({ error: 'Failed to send Telegram notification: ' + error.message }, 500);
+  }
+}
+
+function handleOpenRedirect(request) {
+  const url = new URL(request.url);
+  const targetUrl = url.searchParams.get('url') || url.searchParams.get('target') || '';
+  if (!targetUrl) return new Response('Missing target URL', { status: 400 });
+
+  const cleanUrl = targetUrl.replace(/^https?:\/\//, '');
+  const html = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mở bằng Google Chrome</title>
+<style>
+body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;text-align:center}
+.card{background:#1e293b;padding:32px;border-radius:24px;max-width:400px;width:100%;box-shadow:0 20px 40px rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.1)}
+h2{margin-top:0;color:#fff;font-size:1.3rem}p{color:#94a3b8;font-size:.9rem;margin-bottom:24px}
+.btn{background:#059669;color:#fff;padding:14px 24px;border-radius:12px;font-weight:600;text-decoration:none;display:block;margin-top:12px;font-size:1rem}
+.btn-sec{background:#334155}
+</style>
+</head>
+<body>
+<div class="card">
+<h2>🚀 Đang mở bằng Google Chrome...</h2>
+<p>Tự động chuyển tiếp từ Telegram sang ứng dụng Chrome.</p>
+<a id="chromeBtn" class="btn" href="intent://${escapeHtml(cleanUrl)}#Intent;scheme=http;package=com.android.chrome;end">🌐 Mở bằng Google Chrome</a>
+<a class="btn btn-sec" href="${escapeHtml(targetUrl)}">🌐 Mở theo cách thông thường</a>
+</div>
+<script>
+const targetUrl=${JSON.stringify(targetUrl)};
+const intentUrl=${JSON.stringify(`intent://${cleanUrl}#Intent;scheme=http;package=com.android.chrome;end`)};
+window.location.href=/android/i.test(navigator.userAgent)?intentUrl:targetUrl;
+</script>
+</body></html>`;
+  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
+async function handleViteWebhook(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const project = body.project || body.name || 'Vite Project';
+  const url = body.url || body.message || '';
+  if (!url) return jsonResponse({ error: 'Missing url in payload' }, 400);
+
+  try {
+    const reqUrl = new URL(request.url);
+    const openUrl = `${reqUrl.origin}/open?url=${encodeURIComponent(url)}`;
+    const telegramMessage = `🚀 [Vite Local Dev Server]\n\n📌 Dự án: ${project}\n🌐 URL Local: ${url}\n\n🌐 Mở bằng Chrome: ${openUrl}`;
+    const inlineKeyboard = {
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: '🌐 Mở bằng Google Chrome', url: openUrl }],
+          [{ text: '🔗 Link trực tiếp', url }]
+        ]
+      }
+    };
+
+    const adminIds = getAdminChatIds(env);
+    await Promise.all(adminIds.map((chatId) => sendMessage(env, chatId, telegramMessage, inlineKeyboard)));
+    return jsonResponse({ success: true, message: 'Vite notification sent to Telegram' });
+  } catch (error) {
+    return jsonResponse({ error: 'Failed to send Telegram notification: ' + error.message }, 500);
+  }
+}
+
+// ----------------------------------------------------
+// Bot Interactive Helpers
+// ----------------------------------------------------
+function buildListKeyboard() {
+  return {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: '🔎 Tìm Phim/Truyện', callback_data: 'act:search_menu' },
+          { text: '📥 Tải Media', callback_data: 'act:dl_prompt' },
+          { text: '➕ Thêm Web', callback_data: 'act:add_prompt' },
+          { text: '🗑️ Xóa Web', callback_data: 'act:del_menu' }
+        ],
+        [
+          { text: '🤖 Kiểm Tra AI', callback_data: 'act:aicheck' },
+          { text: '⚡ Quét Báo Cáo Ngay (07:00 AM)', callback_data: 'act:research' }
+        ]
+      ]
+    }
+  };
+}
+
+async function buildSearchSiteKeyboard(env) {
+  const targets = await loadTargets(env);
+  const inline_keyboard = [[{ text: '🌐 Tìm kiếm trên TẤT CẢ Web theo dõi', callback_data: 'src_site:all' }]];
+  targets.forEach((t) => {
+    inline_keyboard.push([{ text: `🔎 Chỉ tìm trên: ${t.name}`, callback_data: `src_site:${t.id}` }]);
+  });
+  return { reply_markup: { inline_keyboard } };
+}
+
+async function buildDeleteKeyboard(env) {
+  const targets = await loadTargets(env);
+  if (targets.length === 0) return null;
+  const inline_keyboard = targets.map((t) => {
+    let hostname = t.url;
+    try { hostname = new URL(t.url).hostname.replace(/^www\./, ''); } catch (_) {}
+    return [{ text: `❌ Xóa: ${t.name} (${hostname})`, callback_data: `del:${t.id}` }];
+  });
+  if (targets.length > 1) {
+    inline_keyboard.push([{ text: '🗑️ Xóa TẤT CẢ website', callback_data: 'del_confirm_all' }]);
+  }
+  return { reply_markup: { inline_keyboard } };
+}
+
+async function runAiCheck(env, chatId) {
+  const statusMsg = await sendMessage(env, chatId, '🤖 Đang kiểm tra kết nối tới Google Gemini AI API...', { parse_mode: 'HTML' });
+  const testResult = await callGeminiApi(env, 'Hãy trả lời duy nhất câu: "AI Gemini đang hoạt động mượt mà!"');
+  await deleteMessage(env, chatId, statusMsg.message_id);
+
+  if (testResult.success) {
+    return sendMessage(env, chatId, [
+      '✅ <b>KẾT NỐI GEMINI AI HOẠT ĐỘNG BÌNH THƯỜNG!</b>',
+      '',
+      `🤖 <b>Model đang sử dụng:</b> <code>${escapeHtml(testResult.model)}</code>`,
+      '🔑 <b>API Key Status:</b> <code>Đã cấu hình hợp lệ</code>',
+      '',
+      `💬 <b>Phản hồi thử nghiệm từ AI:</b> <i>"${escapeHtml(testResult.text)}"</i>`
+    ].join('\n'), { parse_mode: 'HTML' });
+  }
+  return sendMessage(env, chatId, [
+    '❌ <b>LỖI KẾT NỐI GEMINI AI API!</b>',
+    '',
+    `⚠️ <b>Chi tiết lỗi:</b> <code>${escapeHtml(testResult.error)}</code>`,
+    '',
+    '👉 Kiểm tra biến <code>GEMINI_API_KEY</code> trong Cloudflare Worker Secrets.'
+  ].join('\n'), { parse_mode: 'HTML' });
+}
+
+function parseAddArguments(inputStr) {
+  const parts = inputStr.trim().split(/\s+/);
+  if (parts.length === 0 || !parts[0]) return null;
+  let name = '', url = '', searchKeyword = '';
+
+  if (/^(https?:\/\/|[a-z0-9-]+\.[a-z]{2,})/i.test(parts[0])) {
+    url = parts[0];
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    try {
+      name = new URL(url).hostname.replace(/^www\./, '').split('.')[0];
+      name = name.charAt(0).toUpperCase() + name.slice(1);
+    } catch (_) { name = parts[0]; }
+    searchKeyword = parts.slice(1).join(' ') || `${name} domain moi nhat`;
+  } else if (parts.length >= 2) {
+    name = parts[0];
+    url = parts[1];
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    searchKeyword = parts.slice(2).join(' ') || `${name} domain moi nhat`;
+  } else {
+    name = parts[0];
+    url = 'https://' + parts[0] + (parts[0].includes('.') ? '' : '.com');
+    searchKeyword = `${name} domain moi nhat`;
+  }
+  return { name, url, searchKeyword };
+}
+
+async function runAddTarget(env, chatId, inputStr) {
+  const parsed = parseAddArguments(inputStr);
+  if (!parsed || !parsed.url) {
+    return sendMessage(env, chatId, '⚠️ Cú pháp không hợp lệ. Ví dụ:\n• <code>/add https://bit.ly/hh3d</code>\n• <code>/add PhimMoi https://phimmoi.com</code>', { parse_mode: 'HTML' });
+  }
+
+  const resolvedUrl = await resolveDestinationUrl(parsed.url);
+  let finalName = parsed.name;
+  if (!finalName || finalName.toLowerCase() === 'bit' || resolvedUrl !== parsed.url) {
+    try {
+      const hostname = new URL(resolvedUrl).hostname.replace(/^www\./, '').split('.')[0];
+      if (hostname) finalName = hostname.charAt(0).toUpperCase() + hostname.slice(1);
+    } catch (_) {}
+  }
+
+  const targets = await loadTargets(env);
+  const newId = 'web_' + Date.now().toString(36);
+  targets.push({
+    id: newId,
+    name: finalName || parsed.name,
+    url: resolvedUrl,
+    searchKeyword: parsed.searchKeyword || `${finalName || parsed.name} domain moi nhat`,
+    enabled: true
+  });
+  await saveTargets(env, targets);
+
+  return sendMessage(env, chatId, [
+    '✅ <b>Đã thêm website vào danh sách theo dõi thành công!</b>',
+    '',
+    `📌 <b>Tên:</b> ${escapeHtml(finalName || parsed.name)} (ID: <code>${newId}</code>)`,
+    `🌐 <b>URL Gốc / Giải Mã:</b> ${escapeHtml(resolvedUrl)}`,
+    `🔍 <b>Từ khóa tìm kiếm mirror:</b> <i>${escapeHtml(parsed.searchKeyword)}</i>`
+  ].join('\n'), { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...buildListKeyboard() });
+}
+
+async function runTitleSearch(env, chatId, queryStr, siteFilter = null) {
+  const targetLabel = siteFilter ? ` trên <b>${escapeHtml(siteFilter)}</b>` : ' trên các web theo dõi';
+  const statusMsg = await sendMessage(env, chatId, `🧠 AI đang tìm kiếm: "<b>${escapeHtml(queryStr)}</b>"${targetLabel}...`, { parse_mode: 'HTML' });
+  try {
+    const searchData = await searchMovieOrManga(env, queryStr, siteFilter);
+    await deleteMessage(env, chatId, statusMsg.message_id);
+
+    if (!searchData.results || searchData.results.length === 0) {
+      return sendMessage(env, chatId, `⚠️ Không tìm thấy kết quả phù hợp cho "<code>${escapeHtml(queryStr)}</code>"${targetLabel}.`, { parse_mode: 'HTML' });
+    }
+
+    const lines = [
+      `🔍 <b>Kết quả tìm kiếm cho:</b> "<code>${escapeHtml(queryStr)}</code>"${targetLabel}`,
+      `🧠 <b>AI Gemini dự đoán từ khóa:</b> <i>"${escapeHtml(searchData.predictedKeyword)}"</i>`,
+      ''
+    ];
+    const inline_keyboard = [];
+    searchData.results.forEach((item, index) => {
+      const siteTag = item.siteName ? `[${escapeHtml(item.siteName)}] ` : '';
+      lines.push(`<b>${index + 1}. ${siteTag}</b><a href="${escapeHtml(item.url)}">${escapeHtml(item.title)}</a>`);
+      if (item.snippet) lines.push(`   <i>${escapeHtml(item.snippet)}</i>`);
+      lines.push('');
+
+      const encodedUrl = base64UrlEncode(item.url);
+      if (index < 5 && encodedUrl.length < 55) {
+        inline_keyboard.push([{ text: `📥 Tải Kết quả ${index + 1} về Telegram`, callback_data: `dl_link:${encodedUrl}` }]);
+      }
+    });
+
+    return sendMessage(env, chatId, lines.join('\n').slice(0, 4000), {
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: inline_keyboard.length > 0 ? { inline_keyboard } : undefined
+    });
+  } catch (_) {
+    await deleteMessage(env, chatId, statusMsg.message_id);
+    return sendMessage(env, chatId, '❌ Lỗi trong quá trình tìm kiếm phim/truyện.');
+  }
+}
+
+function extractTikTokUrl(text) {
+  for (const candidate of String(text || '').split(/\s+/)) {
+    const cleanUrl = candidate.replace(/[),.;!?]+$/, '');
+    if (isTikTokUrl(cleanUrl)) return cleanUrl;
+  }
+  return null;
+}
+
+// ----------------------------------------------------
+// Telegram Update Router
+// ----------------------------------------------------
+async function handleCallbackQuery(env, cb) {
+  const data = String(cb.data || '');
+  const chatId = cb.message?.chat?.id;
+  const messageId = cb.message?.message_id;
+
+  if (data === 'act:aicheck') {
+    await answerCallbackQuery(env, cb.id);
+    return runAiCheck(env, chatId);
+  }
+  if (data === 'act:research') {
+    await answerCallbackQuery(env, cb.id, '🔎 Đang tiến hành quét...');
+    await sendMessage(env, chatId, '🔎 Đang tiến hành quét và nghiên cứu các website trong danh sách...');
+    return runWebsiteResearch(env, [String(chatId)]);
+  }
+  if (data === 'act:dl_prompt') {
+    await answerCallbackQuery(env, cb.id);
+    return sendMessage(env, chatId, DOWNLOAD_INPUT_PROMPT, {
+      reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Dán link phim/truyện vào đây...' }
+    });
+  }
+  if (data === 'act:search_menu') {
+    await answerCallbackQuery(env, cb.id);
+    return sendMessage(env, chatId, '🔍 <b>Chọn trang web bạn muốn tìm kiếm hoặc nhập từ khóa:</b>', {
+      parse_mode: 'HTML',
+      ...(await buildSearchSiteKeyboard(env))
+    });
+  }
+  if (data === 'act:add_prompt') {
+    await answerCallbackQuery(env, cb.id);
+    return sendMessage(env, chatId, ADD_INPUT_PROMPT, {
+      reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://phimmoi.com' }
+    });
+  }
+  if (data === 'act:del_menu') {
+    await answerCallbackQuery(env, cb.id);
+    const kb = await buildDeleteKeyboard(env);
+    if (!kb) return sendMessage(env, chatId, '⚠️ Danh sách theo dõi hiện đang trống.');
+    return sendMessage(env, chatId, '🗑️ <b>Bấm vào nút bên dưới để chọn website cần xóa:</b>', { parse_mode: 'HTML', ...kb });
+  }
+  if (data.startsWith('dl_link:')) {
+    await answerCallbackQuery(env, cb.id, '⏬ Đang tải media về Telegram...');
+    try {
+      const rawUrl = base64UrlDecode(data.slice('dl_link:'.length));
+      return processAndSendMedia(env, chatId, rawUrl);
+    } catch (_) {
+      return sendMessage(env, chatId, '❌ Link tải không hợp lệ.');
+    }
+  }
+  if (data.startsWith('src_site:')) {
+    const siteId = data.slice('src_site:'.length);
+    await answerCallbackQuery(env, cb.id);
+    if (siteId === 'all') {
+      return sendMessage(env, chatId, SEARCH_TITLE_PROMPT, {
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: tiên nghịch' }
+      });
+    }
+    const targets = await loadTargets(env);
+    const target = targets.find((t) => t.id === siteId);
+    const siteName = target ? target.name : siteId;
+    return sendMessage(env, chatId, `🔍 <b>[${escapeHtml(siteName)}]</b> Nhập tên phim hoặc truyện cần tìm trên trang này:`, {
+      parse_mode: 'HTML',
+      reply_markup: { force_reply: true, selective: true, input_field_placeholder: `Tìm trên ${siteName}...` }
+    });
+  }
+  if (data.startsWith('del:')) {
+    const targetId = data.slice('del:'.length);
+    let targets = await loadTargets(env);
+    const found = targets.find((t) => t.id === targetId);
+    if (!found) return answerCallbackQuery(env, cb.id, '⚠️ Website này đã bị xóa trước đó.', { show_alert: true });
+    targets = targets.filter((t) => t.id !== targetId);
+    await saveTargets(env, targets);
+    await answerCallbackQuery(env, cb.id, `✅ Đã xóa ${found.name}!`);
+    const updatedKb = await buildDeleteKeyboard(env);
+    if (updatedKb) return editMessageReplyMarkup(env, chatId, messageId, updatedKb.reply_markup).catch(() => {});
+    return editMessageText(env, chatId, messageId, '✅ Tất cả website đã được xóa khỏi danh sách theo dõi.', { parse_mode: 'HTML' }).catch(() => {});
+  }
+  if (data === 'del_confirm_all') {
+    await answerCallbackQuery(env, cb.id);
+    return editMessageText(env, chatId, messageId, '⚠️ <b>XÁC NHẬN:</b> Bạn có chắc chắn muốn XÓA TẤT CẢ website không?', {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [[{ text: '✅ Đồng ý xóa hết', callback_data: 'del_all_yes' }, { text: '❌ Hủy', callback_data: 'del_all_no' }]] }
+    });
+  }
+  if (data === 'del_all_yes') {
+    await saveTargets(env, []);
+    await answerCallbackQuery(env, cb.id, 'Đã xóa tất cả!', { show_alert: true });
+    return editMessageText(env, chatId, messageId, '🗑️ <b>Đã xóa toàn bộ danh sách website theo dõi.</b>', { parse_mode: 'HTML' });
+  }
+  if (data === 'del_all_no') {
+    await answerCallbackQuery(env, cb.id, 'Đã hủy');
+    const kb = await buildDeleteKeyboard(env);
+    if (kb) return editMessageText(env, chatId, messageId, '🗑️ <b>Bấm vào nút bên dưới để chọn website cần xóa:</b>', { parse_mode: 'HTML', ...kb });
+    return editMessageText(env, chatId, messageId, '⚠️ Danh sách theo dõi trống.');
+  }
+  await answerCallbackQuery(env, cb.id);
+}
+
+async function handleMessage(env, msg) {
+  const chatId = msg.chat?.id;
+  const fromId = msg.from?.id;
+  const text = String(msg.text || '').trim();
+  if (!chatId || !text) return;
+
+  if (text.startsWith('/')) {
+    const firstSpace = text.indexOf(' ');
+    const cmd = (firstSpace === -1 ? text : text.slice(0, firstSpace)).slice(1).split('@')[0].toLowerCase();
+    const arg = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
+
+    if (cmd === 'start' || cmd === 'help') return sendMessage(env, chatId, HELP_TEXT, { parse_mode: 'HTML' });
+    if (cmd === 'ping') return sendMessage(env, chatId, '🏓 Pong! Bot đang hoạt động trên Cloudflare Workers.');
+    if (cmd === 'id') {
+      const adminIds = getAdminChatIds(env);
+      const status = adminIds.includes(String(chatId))
+        ? '✅ Chat ID này đã có trong ADMIN_CHAT_IDS.'
+        : '⚠️ Chat ID này chưa có trong ADMIN_CHAT_IDS.';
+      return sendMessage(env, chatId, [
+        '🆔 <b>Telegram Chat ID Information</b>',
+        '',
+        'Chat ID: <code>' + escapeHtml(chatId) + '</code>',
+        'User ID: <code>' + escapeHtml(fromId) + '</code>',
+        '',
+        status
+      ].join('\n'), { parse_mode: 'HTML' });
+    }
+    if (cmd === 'ai' || cmd === 'aicheck') return runAiCheck(env, chatId);
+    if (cmd === 'checkin' || cmd === 'diemdanh') {
+      return sendMessage(env, chatId, [
+        '🎁 <b>Điểm danh Userbot tự động</b>',
+        '',
+        'Tính năng Userbot GramJS đã được chuyển sang chạy tự động bằng <b>GitHub Actions Cron</b> lúc 08:00 AM hàng ngày (miễn phí).',
+        '👉 Bạn cũng có thể bấm chạy thủ công bất kỳ lúc nào trong tab <b>Actions → Daily Userbot Check-in</b> trên repo <code>aiThss/bot_prj</code>.'
+      ].join('\n'), { parse_mode: 'HTML' });
+    }
+    if (cmd === 'apk' || cmd === 'getapk') {
+      if (env.APK_DOWNLOAD_URL) {
+        return sendMessage(env, chatId, `📱 <b>TikDownloader APK</b>\n\n📥 <a href="${escapeHtml(env.APK_DOWNLOAD_URL)}">Tải file cài đặt APK tại đây</a>`, { parse_mode: 'HTML' });
+      }
+      return sendMessage(env, chatId, '⚠️ Bot đang chạy trên Cloudflare Workers nên không đọc được file APK local. Hãy thiết lập biến <code>APK_DOWNLOAD_URL</code> nếu muốn gửi link tải.', { parse_mode: 'HTML' });
+    }
+    if (cmd === 'research') {
+      await sendMessage(env, chatId, '🔎 Đang tiến hành quét và nghiên cứu các website trong danh sách...');
+      return runWebsiteResearch(env, [String(chatId)]);
+    }
+    if (cmd === 'dl' || cmd === 'download' || cmd === 'tai') {
+      if (!arg) {
+        return sendMessage(env, chatId, DOWNLOAD_INPUT_PROMPT, {
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://hh3dvip.net/tap-85' }
+        });
+      }
+      return isTikTokUrl(arg) ? processAndSendTikTok(env, chatId, arg) : processAndSendMedia(env, chatId, arg);
+    }
+    if (cmd === 'getlink') {
+      if (!arg) {
+        return sendMessage(env, chatId, GETLINK_INPUT_PROMPT, {
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://www.tiktok.com/@user/video/123...' }
+        });
+      }
+      if (!isTikTokUrl(arg)) return sendMessage(env, chatId, '⚠️ Lệnh /getlink chỉ nhận link TikTok.');
+      return processAndSendTikTok(env, chatId, arg);
+    }
+    if (cmd === 'search' || cmd === 'find' || cmd === 'tim') {
+      if (arg) {
+        const parts = arg.split(/\s+/);
+        const targets = await loadTargets(env);
+        const matched = targets.find((t) => t.id.toLowerCase() === parts[0].toLowerCase() || t.name.toLowerCase() === parts[0].toLowerCase());
+        if (matched && parts.length > 1) return runTitleSearch(env, chatId, parts.slice(1).join(' '), matched.name);
+        return runTitleSearch(env, chatId, arg, null);
+      }
+      return sendMessage(env, chatId, '🔍 <b>Chọn trang web bạn muốn tìm kiếm hoặc nhập từ khóa bên dưới:</b>', {
+        parse_mode: 'HTML',
+        ...(await buildSearchSiteKeyboard(env))
+      });
+    }
+    if (cmd === 'list' || cmd === 'targets') {
+      const targets = await loadTargets(env);
+      if (targets.length === 0) {
+        return sendMessage(env, chatId, '⚠️ Danh sách theo dõi hiện đang trống. Gõ <code>/add https://domain.com</code> hoặc bấm nút bên dưới.', {
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: [[{ text: '➕ Thêm Web Mới', callback_data: 'act:add_prompt' }]] }
+        });
+      }
+      const lines = ['🌐 <b>Danh sách website đang theo dõi:</b>', ''];
+      targets.forEach((t, i) => {
+        lines.push(`${i + 1}. <b>${escapeHtml(t.name)}</b> (ID: <code>${escapeHtml(t.id)}</code>)`);
+        lines.push(`   • URL: ${escapeHtml(t.url)}`);
+        if (t.searchKeyword) lines.push(`   • Từ khóa tìm kiếm mirror: <i>${escapeHtml(t.searchKeyword)}</i>`);
+        lines.push('');
+      });
+      return sendMessage(env, chatId, lines.join('\n'), { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...buildListKeyboard() });
+    }
+    if (cmd === 'add' || cmd === 'addtarget') {
+      if (arg) return runAddTarget(env, chatId, arg);
+      return sendMessage(env, chatId, ADD_INPUT_PROMPT, {
+        reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://phimmoi.com' }
+      });
+    }
+    if (cmd === 'del' || cmd === 'deltarget') {
+      if (arg) {
+        let targets = await loadTargets(env);
+        const initialLen = targets.length;
+        targets = targets.filter((t) => t.id !== arg && t.name.toLowerCase() !== arg.toLowerCase());
+        if (targets.length === initialLen) return sendMessage(env, chatId, `⚠️ Không tìm thấy website nào khớp với "${escapeHtml(arg)}".`);
+        await saveTargets(env, targets);
+        return sendMessage(env, chatId, '✅ Đã xóa website khỏi danh sách theo dõi thành công!');
+      }
+      const kb = await buildDeleteKeyboard(env);
+      if (!kb) return sendMessage(env, chatId, '⚠️ Danh sách theo dõi hiện đang trống.');
+      return sendMessage(env, chatId, '🗑️ <b>Bấm vào nút bên dưới để chọn website cần xóa:</b>', { parse_mode: 'HTML', ...kb });
+    }
+    return;
+  }
+
+  // ForceReply & Auto TikTok Share
+  const replyText = String(msg.reply_to_message?.text || '').trim();
+  if (replyText === ADD_INPUT_PROMPT) return runAddTarget(env, chatId, text);
+  if (replyText === DOWNLOAD_INPUT_PROMPT) {
+    return isTikTokUrl(text) ? processAndSendTikTok(env, chatId, text) : processAndSendMedia(env, chatId, text);
+  }
+  if (!replyText) {
+    const sharedTikTokUrl = extractTikTokUrl(text);
+    if (sharedTikTokUrl) return processAndSendTikTok(env, chatId, sharedTikTokUrl);
+  }
+  if (replyText === GETLINK_INPUT_PROMPT) {
+    if (!isTikTokUrl(text)) return sendMessage(env, chatId, '⚠️ Link này không phải link TikTok hợp lệ.');
+    return processAndSendTikTok(env, chatId, text);
+  }
+  if (replyText === SEARCH_TITLE_PROMPT) return runTitleSearch(env, chatId, text, null);
+  if (/🔍\s*\[(.*?)\]\s*Nhập tên phim hoặc truyện cần tìm/i.test(replyText)) {
+    const m = replyText.match(/🔍\s*\[(.*?)\]/);
+    return runTitleSearch(env, chatId, text, m ? m[1] : null);
+  }
+}
+
+async function handleTelegramUpdate(env, update) {
+  try {
+    if (update.callback_query) await handleCallbackQuery(env, update.callback_query);
+    else if (update.message) await handleMessage(env, update.message);
+  } catch (error) {
+    console.error('Telegram update error:', error);
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (request.method === 'GET' && (pathname === '/' || pathname === '/health')) {
+      return jsonResponse({ status: 'ok', service: 'bot_prj', runtime: 'cloudflare-workers' });
+    }
+    if (request.method === 'GET' && pathname === '/open') {
+      return handleOpenRedirect(request);
+    }
+    if (request.method === 'POST' && pathname === '/webhook/github') {
+      return handleGithubWebhook(request, env);
+    }
+    if (request.method === 'POST' && pathname === '/webhook/dokploy') {
+      return handleDokployWebhook(request, env);
+    }
+    if (request.method === 'POST' && pathname === '/webhook/vite') {
+      return handleViteWebhook(request, env);
+    }
+    if (request.method === 'POST' && pathname === '/webhook/telegram') {
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const token = request.headers.get('x-telegram-bot-api-secret-token');
+        if (token !== env.TELEGRAM_WEBHOOK_SECRET) return jsonResponse({ error: 'Unauthorized' }, 401);
+      }
+      const update = await request.json().catch(() => null);
+      if (update) ctx.waitUntil(handleTelegramUpdate(env, update));
+      return jsonResponse({ ok: true });
+    }
+    if (request.method === 'POST' && pathname === '/setup-commands') {
+      const auth = request.headers.get('authorization');
+      if (auth !== `Bearer ${env.BOT_TOKEN}`) return jsonResponse({ error: 'Unauthorized' }, 401);
+      await Promise.all([
+        telegramApi(env, 'setMyCommands', { commands: BOT_COMMANDS }),
+        telegramApi(env, 'setChatMenuButton', { menu_button: { type: 'commands' } })
+      ]);
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ error: 'Not Found' }, 404);
+  },
+
+  async scheduled(event, env, ctx) {
+    const adminIds = getAdminChatIds(env);
+    if (adminIds.length > 0) {
+      ctx.waitUntil(runWebsiteResearch(env, adminIds));
+    }
+  }
+};
