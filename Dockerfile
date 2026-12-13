@@ -1,18 +1,17 @@
-FROM node:20-alpine
+FROM node:22-slim
 
 WORKDIR /app
 
-COPY package*.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
 
-RUN npm install --omit=dev
+COPY src ./src
+COPY server.mjs ./server.mjs
 
-COPY . .
-
-# Tạo thư mục chứa dữ liệu bền vững
-RUN mkdir -p /app/data
-
-VOLUME /app/data
+RUN mkdir -p /data
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV KV_DB_PATH=/data/bot-prj-kv.sqlite
 
 EXPOSE 3000
-
-CMD ["npm", "start"]
+CMD ["node", "server.mjs"]
