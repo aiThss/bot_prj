@@ -433,12 +433,240 @@ function extractTikTokUrl(text) {
 }
 
 // ----------------------------------------------------
+// VPS Manager 1-Tap Telegram Approval (internal API)
+// ----------------------------------------------------
+const VPS_AUTH_PREFIX = 'vps_auth:';
+const VPS_AUTH_TTL_SEC = 180;
+
+function timingSafeEqualStr(a, b) {
+  const s1 = String(a || '');
+  const s2 = String(b || '');
+  if (!s1 || s1.length !== s2.length) return false;
+  let diff = 0;
+  for (let i = 0; i < s1.length; i++) diff |= s1.charCodeAt(i) ^ s2.charCodeAt(i);
+  return diff === 0;
+}
+
+function verifyInternalSecret(request, env) {
+  const expected = String(env.VPS_AUTH_SECRET || '').trim();
+  if (!expected) return false;
+  const provided = request.headers.get('x-internal-secret') || '';
+  return timingSafeEqualStr(provided, expected);
+}
+
+function formatVnNow() {
+  return new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
+}
+
+async function handleVpsAuthRequest(request, env) {
+  if (!verifyInternalSecret(request, env)) {
+    return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+  }
+  const body = await request.json().catch(() => ({}));
+  const requestId = String(body.requestId || '').trim();
+  const code = String(body.code || '').trim();
+  const ip = String(body.ip || 'Không rõ').trim();
+  const device = String(body.device || 'Trình duyệt').trim();
+  const timeStr = String(body.timeStr || formatVnNow()).trim();
+
+  if (!requestId || !/^[a-zA-Z0-9_-]{8,48}$/.test(requestId)) {
+    return jsonResponse({ ok: false, error: 'Invalid requestId' }, 400);
+  }
+  const adminIds = getAdminChatIds(env);
+  if (adminIds.length === 0) {
+    return jsonResponse({ ok: false, error: 'ADMIN_CHAT_IDS chưa được cấu hình trên bot-prj' }, 500);
+  }
+
+  const text = [
+    '🔐 <b>Yêu cầu đăng nhập VPS Manager</b>',
+    '<code>vps.aiths.cloud</code>',
+    '',
+    `• Mã đối chiếu: <code>${escapeHtml(code)}</code>`,
+    `• Thiết bị: <b>${escapeHtml(device)}</b>`,
+    `• Địa chỉ IP: <code>${escapeHtml(ip)}</code>`,
+    `• Thời gian: ${escapeHtml(timeStr)}`,
+    '',
+    '<i>Hết hạn sau 3 phút. Chỉ bấm Duyệt nếu đúng mã trên trình duyệt của bạn.</i>'
+  ].join('\n');
+
+  const reply_markup = {
+    inline_keyboard: [
+      [
+        { text: '✅ Duyệt đăng nhập', callback_data: `vps_ok:${requestId}` },
+        { text: '❌ Từ chối', callback_data: `vps_no:${requestId}` }
+      ]
+    ]
+  };
+
+  const sentMessages = [];
+  for (const chatId of adminIds) {
+    try {
+      const msg = await sendMessage(env, chatId, text, { parse_mode: 'HTML', reply_markup });
+      if (msg?.message_id) sentMessages.push({ chatId: String(chatId), messageId: msg.message_id });
+    } catch (err) {
+      console.error('[vps-auth] sendMessage failed:', chatId, err?.message || err);
+    }
+  }
+  if (sentMessages.length === 0) {
+    return jsonResponse({ ok: false, error: 'Không gửi được tin nhắn tới Telegram' }, 502);
+  }
+
+  await env.BOT_KV.put(
+    VPS_AUTH_PREFIX + requestId,
+    JSON.stringify({
+      status: 'pending',
+      code,
+      ip,
+      device,
+      timeStr,
+      messages: sentMessages,
+      createdAt: Date.now()
+    }),
+    { expirationTtl: VPS_AUTH_TTL_SEC }
+  );
+
+  return jsonResponse({ ok: true, requestId, expiresInSec: VPS_AUTH_TTL_SEC });
+}
+
+async function handleVpsAuthStatus(request, env) {
+  if (!verifyInternalSecret(request, env)) {
+    return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+  }
+  const url = new URL(request.url);
+  const requestId = String(url.searchParams.get('id') || '').trim();
+  const consume = url.searchParams.get('consume') === '1';
+  if (!requestId) return jsonResponse({ status: 'expired' });
+
+  const key = VPS_AUTH_PREFIX + requestId;
+  const rec = await env.BOT_KV.get(key, { type: 'json' });
+  if (!rec) return jsonResponse({ status: 'expired' });
+
+  if (rec.status === 'approved' && consume) {
+    await env.BOT_KV.delete(key);
+  } else if (rec.status === 'rejected' && consume) {
+    await env.BOT_KV.delete(key);
+  }
+  return jsonResponse({
+    status: rec.status,
+    approvedBy: rec.approvedBy || null,
+    approvedAt: rec.approvedAt || null
+  });
+}
+
+async function handleVpsApprovalCallback(env, cb, action, requestId) {
+  const chatId = String(cb.message?.chat?.id || '');
+  const adminIds = getAdminChatIds(env);
+  if (!adminIds.includes(chatId)) {
+    return answerCallbackQuery(env, cb.id, '⛔ Bạn không có quyền duyệt đăng nhập này.', { show_alert: true });
+  }
+
+  const key = VPS_AUTH_PREFIX + requestId;
+  const rec = await env.BOT_KV.get(key, { type: 'json' });
+  if (!rec) {
+    await answerCallbackQuery(env, cb.id, '⏳ Yêu cầu đã hết hạn hoặc đã xử lý.', { show_alert: true });
+    if (cb.message?.message_id) {
+      await editMessageText(env, chatId, cb.message.message_id, '⏳ <b>Yêu cầu đăng nhập VPS Manager đã hết hạn.</b>', {
+        parse_mode: 'HTML'
+      }).catch(() => {});
+    }
+    return;
+  }
+  if (rec.status !== 'pending') {
+    return answerCallbackQuery(env, cb.id, 'ℹ️ Yêu cầu này đã được xử lý trước đó.');
+  }
+
+  const approved = action === 'ok';
+  const nextStatus = approved ? 'approved' : 'rejected';
+  const nowStr = formatVnNow();
+  await env.BOT_KV.put(
+    key,
+    JSON.stringify({ ...rec, status: nextStatus, approvedBy: chatId, approvedAt: Date.now() }),
+    { expirationTtl: 90 }
+  );
+
+  await answerCallbackQuery(env, cb.id, approved ? '✅ Đã duyệt đăng nhập!' : '❌ Đã từ chối đăng nhập!');
+
+  const updatedText = approved
+    ? [
+        '✅ <b>ĐÃ DUYỆT ĐĂNG NHẬP — vps.aiths.cloud</b>',
+        '',
+        `• Mã đối chiếu: <code>${escapeHtml(rec.code)}</code>`,
+        `• Thiết bị: <b>${escapeHtml(rec.device)}</b>`,
+        `• IP: <code>${escapeHtml(rec.ip)}</code>`,
+        `• Duyệt lúc: ${escapeHtml(nowStr)}`
+      ].join('\n')
+    : [
+        '❌ <b>ĐÃ TỪ CHỐI ĐĂNG NHẬP — vps.aiths.cloud</b>',
+        '',
+        `• Mã đối chiếu: <code>${escapeHtml(rec.code)}</code>`,
+        `• Thiết bị: <b>${escapeHtml(rec.device)}</b>`,
+        `• IP: <code>${escapeHtml(rec.ip)}</code>`,
+        `• Từ chối lúc: ${escapeHtml(nowStr)}`
+      ].join('\n');
+
+  const extra = approved
+    ? {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '🚪 Đăng xuất tất cả thiết bị', callback_data: 'vps_revoke_all' }]]
+        }
+      }
+    : { parse_mode: 'HTML' };
+
+  const targets = Array.isArray(rec.messages) && rec.messages.length
+    ? rec.messages
+    : [{ chatId, messageId: cb.message?.message_id }];
+
+  await Promise.all(
+    targets
+      .filter((m) => m?.chatId && m?.messageId)
+      .map((m) => editMessageText(env, m.chatId, m.messageId, updatedText, extra).catch(() => {}))
+  );
+}
+
+async function handleVpsRevokeAllCallback(env, cb) {
+  const chatId = String(cb.message?.chat?.id || '');
+  const adminIds = getAdminChatIds(env);
+  if (!adminIds.includes(chatId)) {
+    return answerCallbackQuery(env, cb.id, '⛔ Không có quyền thực hiện.', { show_alert: true });
+  }
+  const vpsUrl = String(env.VPS_MANAGER_INTERNAL_URL || 'http://vps-manager:8080').replace(/\/$/, '');
+  const secret = String(env.VPS_AUTH_SECRET || '').trim();
+  try {
+    const res = await fetch(`${vpsUrl}/api/internal/revoke-all`, {
+      method: 'POST',
+      headers: { 'x-internal-secret': secret }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await answerCallbackQuery(env, cb.id, '🚪 Đã đăng xuất toàn bộ thiết bị!', { show_alert: true });
+    if (cb.message?.message_id) {
+      await editMessageReplyMarkup(env, chatId, cb.message.message_id, { inline_keyboard: [] }).catch(() => {});
+    }
+    await sendMessage(env, chatId, `🚪 <b>Đã thu hồi toàn bộ phiên đăng nhập trên vps.aiths.cloud</b> lúc ${escapeHtml(formatVnNow())}.`, {
+      parse_mode: 'HTML'
+    });
+  } catch (err) {
+    await answerCallbackQuery(env, cb.id, `❌ Không gọi được VPS Manager: ${err?.message || err}`, { show_alert: true });
+  }
+}
+
+// ----------------------------------------------------
 // Telegram Update Router
 // ----------------------------------------------------
 async function handleCallbackQuery(env, cb) {
   const data = String(cb.data || '');
   const chatId = cb.message?.chat?.id;
   const messageId = cb.message?.message_id;
+
+  if (data.startsWith('vps_ok:')) {
+    return handleVpsApprovalCallback(env, cb, 'ok', data.slice('vps_ok:'.length));
+  }
+  if (data.startsWith('vps_no:')) {
+    return handleVpsApprovalCallback(env, cb, 'no', data.slice('vps_no:'.length));
+  }
+  if (data === 'vps_revoke_all') {
+    return handleVpsRevokeAllCallback(env, cb);
+  }
 
   if (data === 'act:aicheck') {
     await answerCallbackQuery(env, cb.id);
@@ -696,6 +924,12 @@ export default {
     }
     if (request.method === 'POST' && pathname === '/webhook/vite') {
       return handleViteWebhook(request, env);
+    }
+    if (request.method === 'POST' && pathname === '/internal/vps-auth/request') {
+      return handleVpsAuthRequest(request, env);
+    }
+    if (request.method === 'GET' && pathname === '/internal/vps-auth/status') {
+      return handleVpsAuthStatus(request, env);
     }
     if (request.method === 'POST' && pathname === '/webhook/telegram') {
       if (env.TELEGRAM_WEBHOOK_SECRET) {
