@@ -24,7 +24,10 @@ const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nh
 const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
 const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm vào danh sách theo dõi:';
 
+const GO_SHORTENER_URL = 'https://go.aiths.cloud';
+
 const BOT_COMMANDS = [
+  { command: 'go', description: 'Mở Mini App rút gọn link hoặc /go <url> [slug]' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
   { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
@@ -44,6 +47,7 @@ const HELP_TEXT = [
   '========================================',
   '',
   '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
+  '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
   '• ⏰ <b>Research Website Hàng Ngày (07:00 AM):</b> Quét danh sách web phim/truyện tự động qua Cloudflare Cron.',
@@ -786,7 +790,68 @@ async function handleMessage(env, msg) {
     const cmd = (firstSpace === -1 ? text : text.slice(0, firstSpace)).slice(1).split('@')[0].toLowerCase();
     const arg = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
 
-    if (cmd === 'start' || cmd === 'help') return sendMessage(env, chatId, HELP_TEXT, { parse_mode: 'HTML' });
+    if (cmd === 'start' || cmd === 'help') {
+      return sendMessage(env, chatId, HELP_TEXT, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '🔗 Mở Mini App Rút Gọn Link (go.aiths.cloud)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]]
+        }
+      });
+    }
+    if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
+      const adminIds = getAdminChatIds(env);
+      if (!adminIds.includes(String(chatId))) {
+        return sendMessage(env, chatId, '⛔ Chỉ quản trị viên mới được dùng tính năng rút gọn link.');
+      }
+      const miniKb = {
+        inline_keyboard: [[{ text: '🔗 Mở Mini App Rút Gọn Link', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]]
+      };
+      if (!arg) {
+        return sendMessage(env, chatId, [
+          '🔗 <b>AITHS Go · Rút gọn link & QR</b>',
+          '',
+          '• Bấm nút bên dưới để mở <b>Mini App</b> quản lý toàn bộ link, đổi đích, tạo QR và xem lượt bấm.',
+          '• Hoặc tạo nhanh ngay trong chat: <code>/go https://... [slug]</code>'
+        ].join('\n'), { parse_mode: 'HTML', reply_markup: miniKb });
+      }
+      const parts = arg.split(/\s+/);
+      const rawUrl = parts[0];
+      const customSlug = parts[1] || '';
+      const note = parts.slice(2).join(' ');
+      try {
+        const res = await fetch(`${GO_SHORTENER_URL}/api/links`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-go-secret': String(env.VPS_AUTH_SECRET || '').trim()
+          },
+          body: JSON.stringify({ url: rawUrl, slug: customSlug, note })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          return sendMessage(env, chatId, `❌ Không tạo được link: <code>${escapeHtml(data.error || `HTTP ${res.status}`)}</code>`, {
+            parse_mode: 'HTML',
+            reply_markup: miniKb
+          });
+        }
+        return sendMessage(env, chatId, [
+          '✅ <b>Đã tạo link rút gọn thành công!</b>',
+          '',
+          `• 🔗 Link ngắn: <code>${escapeHtml(data.item.shortUrl)}</code>`,
+          `• 🎯 Link đích: ${escapeHtml(data.item.url)}`,
+          note ? `• 📝 Ghi chú: ${escapeHtml(note)}` : ''
+        ].filter(Boolean).join('\n'), {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: miniKb
+        });
+      } catch (err) {
+        return sendMessage(env, chatId, `❌ Lỗi kết nối go.aiths.cloud: <code>${escapeHtml(err?.message || err)}</code>`, {
+          parse_mode: 'HTML',
+          reply_markup: miniKb
+        });
+      }
+    }
     if (cmd === 'ping') return sendMessage(env, chatId, '🏓 Pong! Bot đang hoạt động trên Cloudflare Workers.');
     if (cmd === 'id') {
       const adminIds = getAdminChatIds(env);
