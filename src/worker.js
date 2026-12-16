@@ -25,9 +25,11 @@ const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
 const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm vào danh sách theo dõi:';
 
 const GO_SHORTENER_URL = 'https://go.aiths.cloud';
+const FAST_CLICK_URL = 'https://go.danhthai.id.vn';
 
 const BOT_COMMANDS = [
-  { command: 'go', description: 'Mở Mini App rút gọn link hoặc /go <url> [slug]' },
+  { command: 'fastclick', description: 'Rút gọn link miễn phí Fast Click (Mini App & Group)' },
+  { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
   { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
@@ -47,6 +49,7 @@ const HELP_TEXT = [
   '========================================',
   '',
   '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
+  '• ⚡ <b>Fast Click (Cộng đồng):</b> Gõ <code>/fastclick</code> hoặc <code>/fc &lt;url&gt; [slug]</code> — rút gọn link miễn phí không pop-up rác (dùng được cả trong nhóm Telegram).',
   '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
@@ -790,13 +793,101 @@ async function handleMessage(env, msg) {
     const cmd = (firstSpace === -1 ? text : text.slice(0, firstSpace)).slice(1).split('@')[0].toLowerCase();
     const arg = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
 
+    if (cmd === 'start' && arg.toLowerCase() === 'fastclick') {
+      const isPrivate = msg.chat?.type === 'private';
+      const kb = {
+        inline_keyboard: [
+          isPrivate
+            ? [{ text: '⚡ Mở Mini App Fast Click', web_app: { url: FAST_CLICK_URL } }]
+            : [{ text: '⚡ Mở Fast Click ngay', url: FAST_CLICK_URL }],
+          [{ text: '📤 Chia sẻ Fast Click lên nhóm', url: `https://t.me/share/url?url=${encodeURIComponent(FAST_CLICK_URL)}&text=${encodeURIComponent('⚡ Fast Click — Rút gọn link siêu nhanh, chuyển hướng thẳng không pop-up rác, luôn miễn phí!')}` }]
+        ]
+      };
+      return sendMessage(env, chatId, [
+        '⚡ <b>Fast Click · Rút gọn link miễn phí, không pop-up rác</b>',
+        '',
+        '• Bấm nút bên dưới để mở <b>Mini App Fast Click</b> (tạo link, lấy mã QR, gia hạn 0đ lên 30 ngày / Vĩnh viễn).',
+        '• Hoặc gõ nhanh ngay trong nhóm/chat: <code>/fc https://... [slug]</code>'
+      ].join('\n'), { parse_mode: 'HTML', reply_markup: kb });
+    }
     if (cmd === 'start' || cmd === 'help') {
+      const isPrivate = msg.chat?.type === 'private';
       return sendMessage(env, chatId, HELP_TEXT, {
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: [[{ text: '🔗 Mở Mini App Rút Gọn Link (go.aiths.cloud)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]]
+          inline_keyboard: [
+            isPrivate
+              ? [{ text: '⚡ Mở Mini App Fast Click (Miễn phí)', web_app: { url: FAST_CLICK_URL } }]
+              : [{ text: '⚡ Mở Fast Click (Miễn phí)', url: FAST_CLICK_URL }],
+            isPrivate
+              ? [{ text: '🔗 Mở Mini App go.aiths.cloud (Admin)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]
+              : []
+          ].filter((row) => row.length > 0)
         }
       });
+    }
+    if (cmd === 'fastclick' || cmd === 'fc') {
+      const isPrivate = msg.chat?.type === 'private';
+      const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(FAST_CLICK_URL)}&text=${encodeURIComponent('⚡ Fast Click — Rút gọn link siêu nhanh, chuyển hướng thẳng không pop-up rác, luôn miễn phí!')}`;
+      const fcKb = {
+        inline_keyboard: [
+          isPrivate
+            ? [{ text: '⚡ Mở Mini App Fast Click', web_app: { url: FAST_CLICK_URL } }]
+            : [
+                { text: '⚡ Mở Fast Click', url: FAST_CLICK_URL },
+                { text: '📱 Mở Mini App', url: 'https://t.me/control_prj_bot?start=fastclick' }
+              ],
+          [{ text: '📤 Chia sẻ lên nhóm', url: shareUrl }]
+        ]
+      };
+      if (!arg) {
+        return sendMessage(env, chatId, [
+          '⚡ <b>Fast Click · Rút gọn link cộng đồng (0đ)</b>',
+          '',
+          '• Chuyển hướng thẳng 100%, không pop-up làm phiền người bấm.',
+          '• Miễn phí chạy ngay <b>12 giờ</b>, gia hạn lên <b>30 ngày / Vĩnh viễn</b> 0đ trong Mini App.',
+          '• Tạo nhanh ngay tại đây: <code>/fc https://... [duoi-link]</code>'
+        ].join('\n'), { parse_mode: 'HTML', reply_markup: fcKb });
+      }
+      const parts = arg.split(/\s+/);
+      const rawUrl = parts[0];
+      const customSlug = parts[1] || '';
+      const note = parts.slice(2).join(' ');
+      const ownerToken = fromId ? `tg_user_${fromId}_fastclick_v1` : `tg_chat_${Math.abs(Number(chatId))}_fastclick_v1`;
+      try {
+        const res = await fetch(`${FAST_CLICK_URL}/api/links`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-owner-token': ownerToken
+          },
+          body: JSON.stringify({ url: rawUrl, slug: customSlug, note })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          return sendMessage(env, chatId, `❌ Không tạo được link: <code>${escapeHtml(data.error || `HTTP ${res.status}`)}</code>`, {
+            parse_mode: 'HTML',
+            reply_markup: fcKb
+          });
+        }
+        return sendMessage(env, chatId, [
+          '⚡ <b>Fast Click đã rút gọn xong!</b>',
+          '',
+          `• 🔗 Link gọn: <code>${escapeHtml(data.item.shortUrl)}</code>`,
+          `• 🎯 Đích: ${escapeHtml(data.item.url)}`,
+          '• ⏱️ Gói Free 12 giờ (chuyển hướng thẳng không quảng cáo)',
+          '• 💛 <i>Fast Click luôn miễn phí — mở Mini App để gia hạn lên 30 ngày / Vĩnh viễn hoặc ủng hộ nhé!</i>'
+        ].join('\n'), {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: fcKb
+        });
+      } catch (err) {
+        return sendMessage(env, chatId, `❌ Không kết nối được Fast Click: <code>${escapeHtml(err?.message || err)}</code>`, {
+          parse_mode: 'HTML',
+          reply_markup: fcKb
+        });
+      }
     }
     if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
       const adminIds = getAdminChatIds(env);
