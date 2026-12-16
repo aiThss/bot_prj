@@ -468,6 +468,9 @@ async function handleVpsAuthRequest(request, env) {
   const ip = String(body.ip || 'Không rõ').trim();
   const device = String(body.device || 'Trình duyệt').trim();
   const timeStr = String(body.timeStr || formatVnNow()).trim();
+  const appName = String(body.appName || 'VPS Manager').trim();
+  const domain = String(body.domain || 'vps.aiths.cloud').trim();
+  const revokeTarget = String(body.revokeTarget || 'vps').trim() === 'suite' ? 'suite' : 'vps';
 
   if (!requestId || !/^[a-zA-Z0-9_-]{8,48}$/.test(requestId)) {
     return jsonResponse({ ok: false, error: 'Invalid requestId' }, 400);
@@ -478,8 +481,8 @@ async function handleVpsAuthRequest(request, env) {
   }
 
   const text = [
-    '🔐 <b>Yêu cầu đăng nhập VPS Manager</b>',
-    '<code>vps.aiths.cloud</code>',
+    `🔐 <b>Yêu cầu đăng nhập ${escapeHtml(appName)}</b>`,
+    `<code>${escapeHtml(domain)}</code>`,
     '',
     `• Mã đối chiếu: <code>${escapeHtml(code)}</code>`,
     `• Thiết bị: <b>${escapeHtml(device)}</b>`,
@@ -519,6 +522,9 @@ async function handleVpsAuthRequest(request, env) {
       ip,
       device,
       timeStr,
+      appName,
+      domain,
+      revokeTarget,
       messages: sentMessages,
       createdAt: Date.now()
     }),
@@ -586,9 +592,11 @@ async function handleVpsApprovalCallback(env, cb, action, requestId) {
 
   await answerCallbackQuery(env, cb.id, approved ? '✅ Đã duyệt đăng nhập!' : '❌ Đã từ chối đăng nhập!');
 
+  const recDomain = String(rec.domain || 'vps.aiths.cloud');
+  const revokeCb = rec.revokeTarget === 'suite' ? 'suite_revoke_all' : 'vps_revoke_all';
   const updatedText = approved
     ? [
-        '✅ <b>ĐÃ DUYỆT ĐĂNG NHẬP — vps.aiths.cloud</b>',
+        `✅ <b>ĐÃ DUYỆT ĐĂNG NHẬP — ${escapeHtml(recDomain)}</b>`,
         '',
         `• Mã đối chiếu: <code>${escapeHtml(rec.code)}</code>`,
         `• Thiết bị: <b>${escapeHtml(rec.device)}</b>`,
@@ -596,7 +604,7 @@ async function handleVpsApprovalCallback(env, cb, action, requestId) {
         `• Duyệt lúc: ${escapeHtml(nowStr)}`
       ].join('\n')
     : [
-        '❌ <b>ĐÃ TỪ CHỐI ĐĂNG NHẬP — vps.aiths.cloud</b>',
+        `❌ <b>ĐÃ TỪ CHỐI ĐĂNG NHẬP — ${escapeHtml(recDomain)}</b>`,
         '',
         `• Mã đối chiếu: <code>${escapeHtml(rec.code)}</code>`,
         `• Thiết bị: <b>${escapeHtml(rec.device)}</b>`,
@@ -608,7 +616,7 @@ async function handleVpsApprovalCallback(env, cb, action, requestId) {
     ? {
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: [[{ text: '🚪 Đăng xuất tất cả thiết bị', callback_data: 'vps_revoke_all' }]]
+          inline_keyboard: [[{ text: '🚪 Đăng xuất tất cả thiết bị', callback_data: revokeCb }]]
         }
       }
     : { parse_mode: 'HTML' };
@@ -624,16 +632,20 @@ async function handleVpsApprovalCallback(env, cb, action, requestId) {
   );
 }
 
-async function handleVpsRevokeAllCallback(env, cb) {
+async function handleVpsRevokeAllCallback(env, cb, target = 'vps') {
   const chatId = String(cb.message?.chat?.id || '');
   const adminIds = getAdminChatIds(env);
   if (!adminIds.includes(chatId)) {
     return answerCallbackQuery(env, cb.id, '⛔ Không có quyền thực hiện.', { show_alert: true });
   }
-  const vpsUrl = String(env.VPS_MANAGER_INTERNAL_URL || 'http://vps-manager:8080').replace(/\/$/, '');
+  const isSuite = target === 'suite';
+  const endpoint = isSuite
+    ? `${String(env.TG_AUTH_INTERNAL_URL || 'http://tg-auth:8080').replace(/\/$/, '')}/__tg_auth/internal/revoke-all`
+    : `${String(env.VPS_MANAGER_INTERNAL_URL || 'http://vps-manager:8080').replace(/\/$/, '')}/api/internal/revoke-all`;
+  const targetLabel = isSuite ? 'status / n8n / files .aiths.cloud' : 'vps.aiths.cloud';
   const secret = String(env.VPS_AUTH_SECRET || '').trim();
   try {
-    const res = await fetch(`${vpsUrl}/api/internal/revoke-all`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'x-internal-secret': secret }
     });
@@ -642,11 +654,11 @@ async function handleVpsRevokeAllCallback(env, cb) {
     if (cb.message?.message_id) {
       await editMessageReplyMarkup(env, chatId, cb.message.message_id, { inline_keyboard: [] }).catch(() => {});
     }
-    await sendMessage(env, chatId, `🚪 <b>Đã thu hồi toàn bộ phiên đăng nhập trên vps.aiths.cloud</b> lúc ${escapeHtml(formatVnNow())}.`, {
+    await sendMessage(env, chatId, `🚪 <b>Đã thu hồi toàn bộ phiên đăng nhập trên ${escapeHtml(targetLabel)}</b> lúc ${escapeHtml(formatVnNow())}.`, {
       parse_mode: 'HTML'
     });
   } catch (err) {
-    await answerCallbackQuery(env, cb.id, `❌ Không gọi được VPS Manager: ${err?.message || err}`, { show_alert: true });
+    await answerCallbackQuery(env, cb.id, `❌ Không gọi được máy chủ: ${err?.message || err}`, { show_alert: true });
   }
 }
 
@@ -665,7 +677,10 @@ async function handleCallbackQuery(env, cb) {
     return handleVpsApprovalCallback(env, cb, 'no', data.slice('vps_no:'.length));
   }
   if (data === 'vps_revoke_all') {
-    return handleVpsRevokeAllCallback(env, cb);
+    return handleVpsRevokeAllCallback(env, cb, 'vps');
+  }
+  if (data === 'suite_revoke_all') {
+    return handleVpsRevokeAllCallback(env, cb, 'suite');
   }
 
   if (data === 'act:aicheck') {
