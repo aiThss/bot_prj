@@ -54,9 +54,25 @@ function createKvAdapter(db) {
   };
 }
 
+const adminHubBase = (process.env.ADMIN_HUB_URL || "https://admin.aiths.cloud").replace(/\/+$/, "");
+const cfAccessClientId = (process.env.CF_ACCESS_CLIENT_ID || "").trim();
+const cfAccessClientSecret = (process.env.CF_ACCESS_CLIENT_SECRET || "").trim();
+
 const env = {
   ...process.env,
   BOT_KV: createKvAdapter(sqlite),
+  ADMIN_HUB: {
+    fetch: (input, init = {}) => {
+      const rawUrl = typeof input === "string" ? input : input.url;
+      const targetUrl = rawUrl.replace(/^https?:\/\/admin-hub\.internal/i, adminHubBase);
+      const headers = new Headers(init.headers || {});
+      if (cfAccessClientId && cfAccessClientSecret) {
+        headers.set("CF-Access-Client-Id", cfAccessClientId);
+        headers.set("CF-Access-Client-Secret", cfAccessClientSecret);
+      }
+      return fetch(targetUrl, { ...init, headers, redirect: "manual" });
+    },
+  },
 };
 
 const ctx = {
