@@ -18,6 +18,7 @@ import {
 } from './tracker.js';
 import { processAndSendMedia } from './downloader.js';
 import { isTikTokUrl, processAndSendTikTok } from './tiktok.js';
+import { handleDokployWebhook } from './dokploy.js';
 
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
 const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
@@ -154,43 +155,6 @@ async function handleGithubWebhook(request, env) {
     const adminIds = getAdminChatIds(env);
     await Promise.all(adminIds.map((chatId) => sendMessage(env, chatId, telegramMessage, { parse_mode: 'HTML' })));
     return jsonResponse({ success: true, message: 'GitHub push notification sent to Telegram' });
-  } catch (error) {
-    return jsonResponse({ error: 'Failed to send Telegram notification: ' + error.message }, 500);
-  }
-}
-
-async function handleDokployWebhook(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const title = body.title || body.applicationName || body.name || 'Dokploy Notification';
-  const message = body.message || body.description || body.details || '';
-  const status = String(body.status || '').toLowerCase();
-  const timestamp = body.timestamp || new Date();
-
-  if (!title && !message) return jsonResponse({ error: 'Missing title and message in payload' }, 400);
-
-  try {
-    let timeStr = '';
-    try {
-      timeStr = new Date(timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' });
-    } catch (_) {
-      timeStr = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Bangkok' });
-    }
-
-    let icon = 'ℹ️';
-    const lowerTitle = String(title).toLowerCase();
-    const lowerMessage = String(message).toLowerCase();
-    if (status === 'success' || lowerTitle.includes('success') || lowerTitle.includes('thành công') || lowerMessage.includes('success')) icon = '🚀';
-    else if (status === 'error' || status === 'failed' || lowerTitle.includes('fail') || lowerTitle.includes('lỗi') || lowerTitle.includes('error') || lowerMessage.includes('error')) icon = '❌';
-    else if (lowerTitle.includes('restart') || lowerTitle.includes('khởi động lại')) icon = '🔄';
-    else if (lowerTitle.includes('warning') || lowerTitle.includes('cảnh báo')) icon = '⚠️';
-
-    let telegramMessage = `${icon} <b>[Dokploy Deployment] ${escapeHtml(title)}</b>\n\n`;
-    if (message) telegramMessage += `📝 <b>Chi tiết:</b>\n${escapeHtml(message)}\n\n`;
-    telegramMessage += `🕒 <b>Thời gian:</b> ${timeStr}`;
-
-    const adminIds = getAdminChatIds(env);
-    await Promise.all(adminIds.map((chatId) => sendMessage(env, chatId, telegramMessage, { parse_mode: 'HTML' })));
-    return jsonResponse({ success: true, message: 'Dokploy notification sent to Telegram' });
   } catch (error) {
     return jsonResponse({ error: 'Failed to send Telegram notification: ' + error.message }, 500);
   }
@@ -1193,7 +1157,7 @@ export default {
       return handleGithubWebhook(request, env);
     }
     if (request.method === 'POST' && pathname === '/webhook/dokploy') {
-      return handleDokployWebhook(request, env);
+      return handleDokployWebhook(request, env, jsonResponse);
     }
     if (request.method === 'POST' && pathname === '/webhook/vite') {
       return handleViteWebhook(request, env);

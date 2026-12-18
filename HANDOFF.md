@@ -1,5 +1,13 @@
 # HANDOFF — Bot Git & Ops `@control_prj_bot` (`https://git.aiths.cloud`)
-Updated: 2026-12-16
+Updated: 2026-12-18
+
+## Dokploy Custom Notification (`POST /webhook/dokploy`)
+- **Module**: `src/dokploy.js` (unit test: `node --test src/dokploy.test.js`).
+- **Xác thực**: header `X-Dokploy-Secret` (hoặc `Authorization: Bearer <secret>`) đối chiếu `DOKPLOY_WEBHOOK_SECRET` (lưu trên Docker Swarm service `bot-prj` và `application.env` của `app_bot_prj_00001` trong `dokploy-postgres`; không lưu trong Git).
+- **Cấu hình trên Dokploy** (`https://dokploy.aiths.cloud` → `Settings > Notifications`):
+  - Provider: **Custom** (`notif_custom_bot_prj_01` — `Custom Telegram (@control_prj_bot)`), endpoint `https://git.aiths.cloud/webhook/dokploy`.
+  - Đã bật đầy đủ cả 8 sự kiện: `appDeploy`, `appBuildError`, `serverThreshold`, `databaseBackup`, `volumeBackup`, `dokployBackup`, `dokployRestart`, `dockerCleanup`.
+  - Đã tắt cờ gửi trên cấu hình Telegram mặc định cũ (`B-0amiwb1pgMRaRcnHvLZ`) để tránh tin nhắn trùng lặp.
 
 ## Kết nối & Deploy nhanh (Ops Hub)
 - **Môi trường chạy**: VPS Docker Swarm (`bot-prj`, vol `bot_prj_data`)
