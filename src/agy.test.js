@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { markdownToTelegramHtml, splitTelegramChunks, isAgyAdmin } from './agy.js';
+import { markdownToTelegramHtml, splitTelegramChunks, isAgyAdmin, accountLabel } from './agy.js';
 
 test('markdownToTelegramHtml escapes HTML and renders code/bold safely', () => {
   const md = '### Kết quả\nKiểm tra **21 container** và `a < b & c > d`\n```bash\necho "hi <tag>"\n```';
@@ -21,9 +21,11 @@ test('splitTelegramChunks splits long messages cleanly under maxLen', () => {
   assert.equal(chunks.join('\n').replace(/\s+/g, ' '), longText.replace(/\s+/g, ' '));
 });
 
-test('isAgyAdmin enforces ADMIN_CHAT_IDS', () => {
+test('isAgyAdmin enforces ADMIN_CHAT_IDS and accountLabel maps acc1/acc2', () => {
   const env = { ADMIN_CHAT_IDS: '5702791581, 12345' };
   assert.equal(isAgyAdmin(env, 5702791581), true);
   assert.equal(isAgyAdmin(env, '12345'), true);
   assert.equal(isAgyAdmin(env, 999999), false);
+  assert.equal(accountLabel('acc1'), 'TK 1');
+  assert.equal(accountLabel('acc2'), 'TK 2');
 });
