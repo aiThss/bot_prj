@@ -1,5 +1,10 @@
 # HANDOFF — Bot Git & Ops `@control_prj_bot` (`https://git.aiths.cloud`)
-Updated: 2026-12-18
+Updated: 2026-12-19
+
+## Antigravity VPS Control (`/agy`)
+- **Module**: `src/agy.js` (unit test: `node --test src/agy.test.js`).
+- **Kiến trúc**: `bot-prj` (Docker Swarm) gọi host bridge `agy-bridge.service` tại `http://172.18.0.1:18765` (chỉ mở nội bộ `docker_gwbridge`, xác thực `X-Internal-Secret: VPS_AUTH_SECRET`, source tại `oracle/agy-bridge/server.mjs` → `/opt/agy-bridge/server.mjs`).
+- **Tính năng (chỉ `ADMIN_CHAT_IDS`)**: `/agy` mở bảng điều khiển (link PWA `antigravity.google.com`, đổi project `/home/ubuntu/workspace/*`, đổi mode `auto`/`plan`/`sandbox`, tạo phiên mới, dừng tác vụ, restart Remote Control + Warm Server); `/agy <yêu cầu>` chạy streaming tiến độ theo thời gian thực và giữ `conversationId`; **Reply** thẳng vào tin nhắn kết quả để chat tiếp không cần gõ `/agy`.
 
 ## Dokploy Custom Notification (`POST /webhook/dokploy`)
 - **Module**: `src/dokploy.js` (unit test: `node --test src/dokploy.test.js`).

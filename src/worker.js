@@ -19,6 +19,7 @@ import {
 import { processAndSendMedia } from './downloader.js';
 import { isTikTokUrl, processAndSendTikTok } from './tiktok.js';
 import { handleDokployWebhook } from './dokploy.js';
+import { handleAgyCommand, handleAgyCallback, handleAgyReply } from './agy.js';
 
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
 const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
@@ -28,6 +29,7 @@ const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm v�
 const GO_SHORTENER_URL = 'https://go.aiths.cloud';
 
 const BOT_COMMANDS = [
+  { command: 'agy', description: 'Điều khiển Antigravity AI trên VPS (Admin)' },
   { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
@@ -48,6 +50,7 @@ const HELP_TEXT = [
   '========================================',
   '',
   '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
+  '• 🤖 <b>Antigravity VPS AI:</b> Gõ <code>/agy</code> mở bảng điều khiển, <code>/agy &lt;yêu cầu&gt;</code> giao việc trực tiếp trên VPS (hoặc Reply tin nhắn kết quả để chat tiếp).',
   '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
@@ -827,6 +830,10 @@ async function handleCallbackQuery(env, cb) {
   const chatId = cb.message?.chat?.id;
   const messageId = cb.message?.message_id;
 
+  if (data.startsWith('agy:')) {
+    return handleAgyCallback(env, cb);
+  }
+
   if (data === 'adm:revoke_all' || /^adm:(ok|no):([a-f0-9-]{16,64})$/i.test(data)) {
     return handleAdminHubCallback(env, cb, data);
   }
@@ -954,6 +961,9 @@ async function handleMessage(env, msg) {
           inline_keyboard: [[{ text: '🔗 Mở Mini App Rút Gọn Link (go.aiths.cloud)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]]
         }
       });
+    }
+    if (cmd === 'agy') {
+      return handleAgyCommand(env, chatId, arg);
     }
     if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
       const adminIds = getAdminChatIds(env);
@@ -1111,6 +1121,9 @@ async function handleMessage(env, msg) {
     }
     return;
   }
+
+  // Reply-to-continue for Antigravity /agy messages
+  if (await handleAgyReply(env, msg)) return;
 
   // ForceReply & Auto TikTok Share
   const replyText = String(msg.reply_to_message?.text || '').trim();

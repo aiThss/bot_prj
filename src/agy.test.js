@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { markdownToTelegramHtml, splitTelegramChunks, isAgyAdmin } from './agy.js';
+
+test('markdownToTelegramHtml escapes HTML and renders code/bold safely', () => {
+  const md = '### Kết quả\nKiểm tra **21 container** và `a < b & c > d`\n```bash\necho "hi <tag>"\n```';
+  const html = markdownToTelegramHtml(md);
+  assert.match(html, /<b>Kết quả<\/b>/);
+  assert.match(html, /<b>21 container<\/b>/);
+  assert.match(html, /<code>a &lt; b &amp; c &gt; d<\/code>/);
+  assert.match(html, /<pre>echo "hi &lt;tag&gt;"<\/pre>/);
+});
+
+test('splitTelegramChunks splits long messages cleanly under maxLen', () => {
+  const longText = Array.from({ length: 120 }, (_, i) => `Dòng thứ ${i + 1}: kiểm tra chia đoạn tin nhắn Telegram`).join('\n');
+  const chunks = splitTelegramChunks(longText, 800);
+  assert.ok(chunks.length > 3);
+  for (const c of chunks) {
+    assert.ok(c.length <= 800, `Chunk too long: ${c.length}`);
+  }
+  assert.equal(chunks.join('\n').replace(/\s+/g, ' '), longText.replace(/\s+/g, ' '));
+});
+
+test('isAgyAdmin enforces ADMIN_CHAT_IDS', () => {
+  const env = { ADMIN_CHAT_IDS: '5702791581, 12345' };
+  assert.equal(isAgyAdmin(env, 5702791581), true);
+  assert.equal(isAgyAdmin(env, '12345'), true);
+  assert.equal(isAgyAdmin(env, 999999), false);
+});
