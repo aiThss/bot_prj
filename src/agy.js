@@ -11,11 +11,189 @@ const DEFAULT_BRIDGE_URL = 'http://172.18.0.1:18765';
 const WEB_RC_URL = 'https://antigravity.google.com';
 const MODES = ['auto', 'plan', 'sandbox'];
 const ACCOUNTS = ['acc1', 'acc2'];
+const EFFORTS = ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const MODE_LABELS = {
   auto: 'auto (tự chạy hết)',
   plan: 'plan (chỉ lập kế hoạch)',
   sandbox: 'sandbox (giới hạn)'
 };
+const EFFORT_LABELS = {
+  '': 'Tự động (auto)',
+  none: 'Không (none)',
+  low: 'Thấp (low)',
+  medium: 'Vừa (medium)',
+  high: 'Cao (high)',
+  xhigh: 'Rất cao (xhigh)',
+  max: 'Tối đa (max)'
+};
+const EFFORT_SHORT = {
+  '': 'Auto',
+  none: 'None',
+  low: 'Low',
+  medium: 'Med',
+  high: 'High',
+  xhigh: 'XHigh',
+  max: 'Max'
+};
+const FALLBACK_MODELS = [
+  { id: 'gemini-4-neon-high', name: 'Gemini Neon (High)' },
+  { id: 'gemini-4-neon-xhigh', name: 'Gemini Neon (XHigh)' },
+  { id: 'gemini-4-neon-medium', name: 'Gemini Neon (Medium)' },
+  { id: 'gemini-4-neon-low', name: 'Gemini Neon (Low)' },
+  { id: 'gemini-4-carbon-medium', name: 'Gemini Carbon (Medium)' },
+  { id: 'gemini-4-carbon-high', name: 'Gemini Carbon (High)' },
+  { id: 'gemini-4-carbon-low', name: 'Gemini Carbon (Low)' },
+  { id: 'gemini-helium-high', name: 'Gemini Helium (High)' },
+  { id: 'gemini-helium-xhigh', name: 'Gemini Helium (XHigh)' },
+  { id: 'gemini-helium-medium', name: 'Gemini Helium (Medium)' },
+  { id: 'gemini-helium-low', name: 'Gemini Helium (Low)' },
+  { id: 'gemini-4-hydrogen-high', name: 'Gemini Hydrogen (High)' },
+  { id: 'gemini-4-hydrogen-xhigh', name: 'Gemini Hydrogen (XHigh)' },
+  { id: 'gemini-4-hydrogen-medium', name: 'Gemini Hydrogen (Medium)' },
+  { id: 'gemini-4-hydrogen-low', name: 'Gemini Hydrogen (Low)' },
+  { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+  { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+  { id: 'claude-opus-5-5-low', name: 'Claude Opus 5.5 (Low)' },
+  { id: 'claude-opus-5-5-medium', name: 'Claude Opus 5.5 (Medium)' },
+  { id: 'claude-opus-5-5-high', name: 'Claude Opus 5.5 (High)' },
+  { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' },
+  { id: 'claude-sonnet-5-5-medium', name: 'Claude Sonnet 5.5 (Medium)' },
+  { id: 'claude-sonnet-5-5-high', name: 'Claude Sonnet 5.5 (High)' }
+];
+
+let cachedModelList = null;
+let cachedModelListAt = 0;
+const MODEL_LIST_TTL_MS = 5 * 60 * 1000;
+
+function slugifyFamily(label) {
+  return String(label || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function groupModelsByFamily(models = FALLBACK_MODELS) {
+  const src = Array.isArray(models) && models.length > 0 ? models : FALLBACK_MODELS;
+  const map = new Map();
+  for (const item of src) {
+    const id = String(item?.id || '').trim();
+    const name = String(item?.name || id).trim();
+    if (!id) continue;
+    let label = name;
+    let tier = '';
+    const tierMatch = name.match(/^(.+?)\s*\((None|Low|Medium|High|XHigh|Max)\)$/i);
+    if (tierMatch) {
+      label = tierMatch[1].trim();
+      tier = tierMatch[2].toLowerCase();
+    } else if (/^Orchestrator\b/i.test(name)) {
+      label = 'Orchestrator';
+    }
+    const key = slugifyFamily(label);
+    if (!map.has(key)) {
+      map.set(key, { key, label, variants: [] });
+    }
+    map.get(key).variants.push({ id, name, tier });
+  }
+  return [...map.values()];
+}
+
+export function resolveModelAndEffort(modelKey, effort, models = FALLBACK_MODELS) {
+  const src = Array.isArray(models) && models.length > 0 ? models : FALLBACK_MODELS;
+  const safeEffort = EFFORTS.includes(String(effort || '').toLowerCase()) ? String(effort || '').toLowerCase() : '';
+  const cleanKey = String(modelKey || '').trim();
+  const displayEffort = EFFORT_LABELS[safeEffort] || safeEffort;
+  const shortEffort = EFFORT_SHORT[safeEffort] || safeEffort;
+
+  if (!cleanKey) {
+    return {
+      model: '',
+      effort: safeEffort,
+      familyKey: '',
+      displayModel: 'Mặc định',
+      shortModel: 'Mặc định',
+      displayEffort,
+      shortEffort
+    };
+  }
+
+  const exact = src.find((m) => m.id.toLowerCase() === cleanKey.toLowerCase());
+  if (exact) {
+    return {
+      model: exact.id,
+      effort: safeEffort,
+      familyKey: exact.id,
+      displayModel: exact.name,
+      shortModel: exact.name.replace(/\s*\([^)]+\)$/, ''),
+      displayEffort,
+      shortEffort
+    };
+  }
+
+  const families = groupModelsByFamily(src);
+  const lower = cleanKey.toLowerCase();
+  const family =
+    families.find((f) => f.key === lower) ||
+    families.find((f) => f.label.toLowerCase() === lower) ||
+    families.find((f) => f.key.includes(lower) || f.label.toLowerCase().includes(lower));
+
+  if (!family) {
+    return {
+      model: cleanKey,
+      effort: safeEffort,
+      familyKey: cleanKey,
+      displayModel: cleanKey,
+      shortModel: cleanKey.slice(0, 18),
+      displayEffort,
+      shortEffort
+    };
+  }
+
+  const prefOrder =
+    safeEffort === 'none'
+      ? ['none', 'low', 'medium', 'high', 'xhigh']
+      : safeEffort === 'low'
+        ? ['low', 'medium', 'high', 'xhigh']
+        : safeEffort === 'medium'
+          ? ['medium', 'high', 'low', 'xhigh']
+          : safeEffort === 'high'
+            ? ['high', 'xhigh', 'medium', 'low']
+            : safeEffort === 'xhigh' || safeEffort === 'max'
+              ? ['xhigh', 'high', 'medium', 'low']
+              : ['high', 'medium', 'low', 'xhigh'];
+
+  let chosen = null;
+  for (const tier of prefOrder) {
+    chosen = family.variants.find((v) => v.tier === tier);
+    if (chosen) break;
+  }
+  if (!chosen) chosen = family.variants[0];
+
+  return {
+    model: chosen?.id || '',
+    effort: safeEffort,
+    familyKey: family.key,
+    displayModel: chosen ? `${family.label} (${chosen.id})` : family.label,
+    shortModel: family.label,
+    displayEffort,
+    shortEffort
+  };
+}
+
+async function fetchModelsList(env, account = 'acc1', forceRefresh = false) {
+  if (!forceRefresh && cachedModelList && Date.now() - cachedModelListAt < MODEL_LIST_TTL_MS) {
+    return cachedModelList;
+  }
+  try {
+    const qs = `?account=${encodeURIComponent(account)}${forceRefresh ? '&refresh=1' : ''}`;
+    const res = await bridgeFetch(env, `/models${qs}`, { method: 'GET' }, 16000);
+    if (res.ok && Array.isArray(res.data?.models) && res.data.models.length > 0) {
+      cachedModelList = res.data.models;
+      cachedModelListAt = Date.now();
+      return cachedModelList;
+    }
+  } catch {}
+  return cachedModelList || FALLBACK_MODELS;
+}
 
 function getBridgeUrl(env) {
   return String(env.AGY_BRIDGE_URL || DEFAULT_BRIDGE_URL).replace(/\/+$/, '');
@@ -57,6 +235,8 @@ async function loadState(env, chatId) {
     project: String(raw?.project || ''),
     conversations,
     mode: MODES.includes(raw?.mode) ? raw.mode : 'auto',
+    model: String(raw?.model || ''),
+    effort: EFFORTS.includes(String(raw?.effort || '').toLowerCase()) ? String(raw.effort).toLowerCase() : '',
     activeJobId: String(raw?.activeJobId || '')
   };
 }
@@ -131,13 +311,19 @@ export function splitTelegramChunks(text, maxLen = 3600) {
   return chunks;
 }
 
-function buildPanelKeyboard(state, activeJobId) {
+function buildPanelKeyboard(state, activeJobId, resolvedMeta) {
   const otherAcc = state.account === 'acc1' ? 'acc2' : 'acc1';
+  const modelBtn = resolvedMeta?.shortModel || 'Mặc định';
+  const thinkBtn = resolvedMeta?.shortEffort || 'Auto';
   const rows = [
     [{ text: '🌐 Mở Web Antigravity (PWA)', url: WEB_RC_URL }],
     [
       { text: `👤 Đổi sang ${accountLabel(otherAcc)}`, callback_data: `agy:acc:${otherAcc}` },
       { text: '📈 Xem Quota 2 TK', callback_data: 'agy:quota' }
+    ],
+    [
+      { text: `🧠 Model: ${modelBtn}`, callback_data: 'agy:models' },
+      { text: `💭 Think: ${thinkBtn}`, callback_data: 'agy:think' }
     ],
     [
       { text: '📁 Chọn Project', callback_data: 'agy:projects:0' },
@@ -166,8 +352,9 @@ function buildResultKeyboard(account) {
         { text: '📁 Project', callback_data: 'agy:projects:0' }
       ],
       [
-        { text: '📈 Quota 2 TK', callback_data: 'agy:quota' },
-        { text: '🌐 Mở Web PWA', url: WEB_RC_URL }
+        { text: '🧠 Model', callback_data: 'agy:models' },
+        { text: '💭 Thinking', callback_data: 'agy:think' },
+        { text: '📈 Quota', callback_data: 'agy:quota' }
       ]
     ]
   };
@@ -182,11 +369,15 @@ function formatAccLine(acc, isSelected) {
   return `${ptr}${dot} <b>${escapeHtml(acc.label)}</b>: ${email} · <code>${rcTag}</code>`;
 }
 
-function renderPanelText(state, st) {
+function renderPanelText(state, st, resolvedMeta) {
   const proj = state.project ? `<code>${escapeHtml(state.project)}</code>` : '<code>workspace (gốc)</code>';
   const activeConv = state.conversations?.[state.account] || '';
   const sess = activeConv ? `<code>${escapeHtml(activeConv.slice(0, 8))}…</code>` : '<i>Phiên mới</i>';
   const modeLabel = MODE_LABELS[state.mode] || state.mode;
+  const modelLine = resolvedMeta?.model
+    ? `<code>${escapeHtml(resolvedMeta.shortModel)}</code> (<code>${escapeHtml(resolvedMeta.model)}</code>)`
+    : '<code>Mặc định (agy)</code>';
+  const thinkLine = `<code>${escapeHtml(resolvedMeta?.displayEffort || EFFORT_LABELS[''])}</code>`;
 
   if (!st || !st.ok) {
     return [
@@ -194,6 +385,8 @@ function renderPanelText(state, st) {
       '',
       `⚠️ <b>Không kết nối được agy-bridge:</b> <code>${escapeHtml(st?.error || 'Offline')}</code>`,
       `• 👤 Tài khoản chọn: <b>${accountLabel(state.account)}</b>`,
+      `• 🧠 Model: ${modelLine}`,
+      `• 💭 Thinking: ${thinkLine}`,
       `• 📁 Project: ${proj} · ⚙️ <code>${escapeHtml(modeLabel)}</code>`,
       `• 🔗 Phiên: ${sess}`
     ].join('\n');
@@ -210,6 +403,8 @@ function renderPanelText(state, st) {
     formatAccLine(st.accounts?.acc2, state.account === 'acc2'),
     hostLine ? `• 💻 VPS: ${hostLine}` : '',
     '',
+    `• 🧠 Model: ${modelLine}`,
+    `• 💭 Thinking: ${thinkLine}`,
     `• 📁 Project: ${proj}`,
     `• ⚙️ Mode: <code>${escapeHtml(modeLabel)}</code>`,
     `• 🔗 Phiên (${accountLabel(state.account)}): ${sess}`
@@ -225,7 +420,7 @@ function renderPanelText(state, st) {
     '',
     '💡 <b>Dùng nhanh:</b>',
     '• <code>/agy &lt;yêu cầu&gt;</code> hoặc <b>Reply</b> thẳng tin nhắn kết quả để chat tiếp',
-    '• <code>/agy acc 1</code> | <code>/agy acc 2</code> | <code>/agy quota</code> | <code>/agy cd &lt;tên&gt;</code>'
+    '• <code>/agy model</code> | <code>/agy think high</code> | <code>/agy acc 1|2</code> | <code>/agy quota</code>'
   );
 
   return lines.filter((x) => x !== null && x !== undefined).join('\n');
@@ -241,9 +436,11 @@ async function sendPanel(env, chatId, editMessageId = null) {
     st = { ok: false, error: err?.message || String(err) };
   }
 
+  const models = cachedModelList || FALLBACK_MODELS;
+  const resolvedMeta = resolveModelAndEffort(state.model, state.effort, models);
   const activeId = st?.activeJob?.jobId || '';
-  const text = renderPanelText(state, st);
-  const reply_markup = buildPanelKeyboard(state, activeId);
+  const text = renderPanelText(state, st, resolvedMeta);
+  const reply_markup = buildPanelKeyboard(state, activeId, resolvedMeta);
   if (editMessageId) {
     return editMessageText(env, chatId, editMessageId, text, {
       parse_mode: 'HTML',
@@ -255,6 +452,117 @@ async function sendPanel(env, chatId, editMessageId = null) {
     parse_mode: 'HTML',
     reply_markup,
     link_preview_options: { is_disabled: true }
+  });
+}
+
+async function sendModelPicker(env, chatId, editMessageId = null, forceRefresh = false) {
+  const state = await loadState(env, chatId);
+  const models = await fetchModelsList(env, state.account, forceRefresh);
+  const families = groupModelsByFamily(models);
+  const resolved = resolveModelAndEffort(state.model, state.effort, models);
+
+  const rows = [
+    [
+      {
+        text: `${!state.model ? '✅ ' : '⚡ '}Mặc định (theo agy)`,
+        callback_data: 'agy:setmodel:__default__'
+      }
+    ]
+  ];
+
+  for (let i = 0; i < families.length; i += 2) {
+    const row = families.slice(i, i + 2).map((fam) => ({
+      text: `${resolved.familyKey === fam.key ? '✅ ' : '🧠 '}${fam.label}`,
+      callback_data: `agy:setmodel:${fam.key.slice(0, 48)}`
+    }));
+    rows.push(row);
+  }
+
+  rows.push([
+    { text: `💭 Thinking: ${resolved.shortEffort}`, callback_data: 'agy:think' },
+    { text: '🔄 Tải lại DS Model', callback_data: 'agy:models:refresh' }
+  ]);
+  rows.push([{ text: '🔙 Quay lại bảng điều khiển', callback_data: 'agy:panel' }]);
+
+  const activeDesc = resolved.model
+    ? `<code>${escapeHtml(resolved.shortModel)}</code> → <code>${escapeHtml(resolved.model)}</code>`
+    : '<code>Mặc định (theo agy)</code>';
+  const text = [
+    '🧠 <b>Chọn Model cho /agy</b>',
+    `• Hiện tại: ${activeDesc}`,
+    `• Mức Thinking đang chọn: <code>${escapeHtml(resolved.displayEffort)}</code>`,
+    `• Nguồn: <code>${models.length}</code> model thực tế từ <code>agy models</code>`,
+    '',
+    '<i>Khi chạy, bot tự khớp đúng biến thể theo mức Thinking đang chọn (áp dụng chung cho cả TK 1 &amp; TK 2). Có thể gõ thẳng <code>/agy model &lt;tên|id&gt;</code>.</i>'
+  ].join('\n');
+
+  if (editMessageId) {
+    return editMessageText(env, chatId, editMessageId, text, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: rows }
+    }).catch(() => {});
+  }
+  return sendMessage(env, chatId, text, {
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: rows }
+  });
+}
+
+async function sendThinkingPicker(env, chatId, editMessageId = null) {
+  const state = await loadState(env, chatId);
+  const models = cachedModelList || FALLBACK_MODELS;
+  const resolved = resolveModelAndEffort(state.model, state.effort, models);
+
+  const items = [
+    { key: '', label: '✨ Tự động (auto)' },
+    { key: 'none', label: '⚡ Không (none)' },
+    { key: 'low', label: '🟢 Thấp (low)' },
+    { key: 'medium', label: '🟡 Vừa (medium)' },
+    { key: 'high', label: '🟠 Cao (high)' },
+    { key: 'xhigh', label: '🔥 Rất cao (xhigh)' },
+    { key: 'max', label: '💎 Tối đa (max)' }
+  ];
+
+  const rows = [
+    [
+      {
+        text: `${state.effort === '' ? '✅ ' : ''}${items[0].label}`,
+        callback_data: 'agy:setthink:__auto__'
+      }
+    ]
+  ];
+  for (let i = 1; i < items.length; i += 2) {
+    const row = items.slice(i, i + 2).map((it) => ({
+      text: `${state.effort === it.key ? '✅ ' : ''}${it.label}`,
+      callback_data: `agy:setthink:${it.key}`
+    }));
+    rows.push(row);
+  }
+  rows.push([
+    { text: `🧠 Model: ${resolved.shortModel}`, callback_data: 'agy:models' },
+    { text: '🔙 Bảng điều khiển', callback_data: 'agy:panel' }
+  ]);
+
+  const activeModel = resolved.model
+    ? `<code>${escapeHtml(resolved.model)}</code>`
+    : '<code>Mặc định</code>';
+  const text = [
+    '💭 <b>Chọn mức Thinking (Reasoning Effort) cho /agy</b>',
+    `• Mức hiện tại: <code>${escapeHtml(resolved.displayEffort)}</code>`,
+    `• Model thực thi tương ứng: ${activeModel}`,
+    '',
+    '<i>Áp dụng chung khi đổi TK 1 ↔ TK 2. Lệnh nhanh: <code>/agy think low|medium|high|xhigh|max|auto</code>.</i>'
+  ].join('\n');
+
+  if (editMessageId) {
+    return editMessageText(env, chatId, editMessageId, text, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: rows }
+    }).catch(() => {});
+  }
+  return sendMessage(env, chatId, text, {
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: rows }
   });
 }
 
@@ -359,9 +667,11 @@ async function sendProjectPicker(env, chatId, messageId, page = 0) {
 function renderProgressText(job, isContinuation) {
   const proj = job.project || 'workspace';
   const sessionTag = isContinuation ? '🔗 Tiếp nối phiên' : '🆕 Phiên mới';
+  const modelTag = job.model ? ` · 🧠 <code>${escapeHtml(job.model)}</code>` : '';
+  const effortTag = job.effort ? ` · 💭 <code>${escapeHtml(job.effort)}</code>` : '';
   const lines = [
     `🤖 <b>Antigravity (${accountLabel(job.account)}) đang xử lý...</b>`,
-    `• 📁 <code>${escapeHtml(proj)}</code> · ⚙️ <code>${escapeHtml(job.mode)}</code> · ${sessionTag}`,
+    `• 📁 <code>${escapeHtml(proj)}</code> · ⚙️ <code>${escapeHtml(job.mode)}</code>${modelTag}${effortTag} · ${sessionTag}`,
     `• ⏱️ <b>${job.elapsedSec}s</b> · 🔧 ${job.toolCount} bước · <i>${escapeHtml(job.currentTool || 'Đang chạy...')}</i>`
   ];
   if (Array.isArray(job.recentTools) && job.recentTools.length > 0) {
@@ -418,6 +728,8 @@ async function runAgyPrompt(env, chatId, prompt) {
   const account = state.account;
   const activeConv = state.conversations?.[account] || '';
   const isContinuation = Boolean(activeConv);
+  const models = state.model ? await fetchModelsList(env, account, false) : (cachedModelList || FALLBACK_MODELS);
+  const resolved = resolveModelAndEffort(state.model, state.effort, models);
 
   let startRes;
   try {
@@ -431,7 +743,9 @@ async function runAgyPrompt(env, chatId, prompt) {
           prompt,
           project: state.project,
           conversationId: activeConv,
-          mode: state.mode
+          mode: state.mode,
+          model: resolved.model || undefined,
+          effort: resolved.effort || undefined
         })
       },
       15000
@@ -541,7 +855,9 @@ async function runAgyPrompt(env, chatId, prompt) {
     const dur = typeof job.durationSeconds === 'number' ? `${job.durationSeconds.toFixed(1)}s` : `${job.elapsedSec}s`;
     const proj = job.project || 'workspace';
     const tok = job.usage?.total_tokens ? ` · ${Math.round(job.usage.total_tokens / 1000)}k tok` : '';
-    const header = `✅ <b>Antigravity (${accountLabel(account)})</b> · 📁 <code>${escapeHtml(proj)}</code> · ⏱️ ${dur} · 🔧 ${job.toolCount}${tok}`;
+    const modelTag = job.model ? ` · 🧠 <code>${escapeHtml(job.model)}</code>` : '';
+    const effortTag = job.effort ? ` · 💭 <code>${escapeHtml(job.effort)}</code>` : '';
+    const header = `✅ <b>Antigravity (${accountLabel(account)})</b> · 📁 <code>${escapeHtml(proj)}</code>${modelTag}${effortTag} · ⏱️ ${dur} · 🔧 ${job.toolCount}${tok}`;
     return sendFormattedReply(env, chatId, statusMsgId, header, job.finalText || '(Đã hoàn tất không có nội dung text)', account);
   }
 
@@ -635,6 +951,47 @@ export async function handleAgyCommand(env, chatId, arg) {
     });
   }
 
+  if (sub === 'model' || sub === 'models') {
+    if (!rest) return sendModelPicker(env, chatId, null, false);
+    const low = rest.toLowerCase();
+    if (low === 'default' || low === 'auto' || low === 'reset' || low === 'off') {
+      await saveState(env, chatId, { model: '' });
+      return sendMessage(env, chatId, '🧠 Đã đặt Model về <code>Mặc định (theo agy)</code>.', { parse_mode: 'HTML' });
+    }
+    const cur = await loadState(env, chatId);
+    const models = await fetchModelsList(env, cur.account, false);
+    const resolved = resolveModelAndEffort(rest, cur.effort, models);
+    await saveState(env, chatId, { model: resolved.familyKey });
+    return sendMessage(
+      env,
+      chatId,
+      `🧠 Đã chọn Model: <b>${escapeHtml(resolved.shortModel)}</b> → <code>${escapeHtml(resolved.model)}</code> (Thinking: <code>${escapeHtml(resolved.displayEffort)}</code>).`,
+      { parse_mode: 'HTML' }
+    );
+  }
+
+  if (sub === 'think' || sub === 'thinking' || sub === 'effort') {
+    if (!rest) return sendThinkingPicker(env, chatId, null);
+    const low = rest.toLowerCase();
+    const mapped = low === 'auto' || low === 'default' || low === 'reset' ? '' : low;
+    if (!EFFORTS.includes(mapped)) {
+      return sendMessage(
+        env,
+        chatId,
+        '💭 Chọn mức Thinking hợp lệ: <code>/agy think auto</code> | <code>none</code> | <code>low</code> | <code>medium</code> | <code>high</code> | <code>xhigh</code> | <code>max</code>',
+        { parse_mode: 'HTML' }
+      );
+    }
+    const next = await saveState(env, chatId, { effort: mapped });
+    const resolved = resolveModelAndEffort(next.model, next.effort, cachedModelList || FALLBACK_MODELS);
+    return sendMessage(
+      env,
+      chatId,
+      `💭 Đã đổi mức Thinking sang <code>${escapeHtml(resolved.displayEffort)}</code>${resolved.model ? ` (Model: <code>${escapeHtml(resolved.model)}</code>)` : ''}.`,
+      { parse_mode: 'HTML' }
+    );
+  }
+
   if (sub === 'mode') {
     if (!MODES.includes(rest.toLowerCase())) {
       return sendMessage(env, chatId, '⚙️ Chọn mode hợp lệ: <code>/agy mode auto</code> | <code>plan</code> | <code>sandbox</code>', {
@@ -691,6 +1048,42 @@ export async function handleAgyCallback(env, cb) {
   if (data === 'agy:quota') {
     await answerCallbackQuery(env, cb.id, '📈 Đang tải Quota 2 tài khoản...');
     await sendQuotaReport(env, chatId, messageId);
+    return true;
+  }
+
+  if (data === 'agy:models' || data === 'agy:models:refresh') {
+    const refresh = data === 'agy:models:refresh';
+    await answerCallbackQuery(env, cb.id, refresh ? '🔄 Đang tải lại danh sách model...' : '🧠 Đang mở danh sách model...');
+    await sendModelPicker(env, chatId, messageId, refresh);
+    return true;
+  }
+
+  if (data.startsWith('agy:setmodel:')) {
+    const raw = data.slice('agy:setmodel:'.length);
+    const nextModel = raw === '__default__' ? '' : raw;
+    const next = await saveState(env, chatId, { model: nextModel });
+    const resolved = resolveModelAndEffort(next.model, next.effort, cachedModelList || FALLBACK_MODELS);
+    await answerCallbackQuery(env, cb.id, `🧠 Model: ${resolved.shortModel}`);
+    await sendPanel(env, chatId, messageId);
+    return true;
+  }
+
+  if (data === 'agy:think') {
+    await answerCallbackQuery(env, cb.id);
+    await sendThinkingPicker(env, chatId, messageId);
+    return true;
+  }
+
+  if (data.startsWith('agy:setthink:')) {
+    const raw = data.slice('agy:setthink:'.length);
+    const nextEffort = raw === '__auto__' ? '' : raw;
+    if (EFFORTS.includes(nextEffort)) {
+      await saveState(env, chatId, { effort: nextEffort });
+      await answerCallbackQuery(env, cb.id, `💭 Thinking: ${EFFORT_SHORT[nextEffort] || nextEffort}`);
+      await sendPanel(env, chatId, messageId);
+    } else {
+      await answerCallbackQuery(env, cb.id);
+    }
     return true;
   }
 
