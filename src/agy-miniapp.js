@@ -8,6 +8,7 @@ import {
   loadCachedJobs,
   loadState,
   normalizeAccountId,
+  parseQuotaSummary,
   resolveModelAndEffort,
   saveState,
   uploadAttachmentToBridge
@@ -382,7 +383,15 @@ export async function handleAgyMiniAppRequest(request, env) {
       status: 502,
       data: { error: e?.message || 'Bridge offline' }
     }));
-    return jsonRes(res.data || { ok: false }, res.ok ? 200 : 502);
+    const payload = res.data || { ok: false };
+    if (res.ok && payload.ok) {
+      return jsonRes({
+        ...payload,
+        acc1: { ...(payload.acc1 || {}), parsed: parseQuotaSummary(payload.acc1?.text || '') },
+        acc2: { ...(payload.acc2 || {}), parsed: parseQuotaSummary(payload.acc2?.text || '') }
+      });
+    }
+    return jsonRes(payload, res.ok ? 200 : 502);
   }
 
   // POST /api/agy/restart-rc
@@ -1140,6 +1149,96 @@ export function renderMiniAppHtml() {
     overflow-wrap: anywhere;
     margin: 0;
   }
+  .quota-acc {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    border-radius: 8px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .quota-acc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .quota-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .quota-group:first-of-type { border-top: none; padding-top: 0; }
+  .quota-group-name {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .quota-bars {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .quota-metric {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .quota-metric-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11.5px;
+  }
+  .quota-metric-label { color: var(--muted); }
+  .quota-metric-val { font-weight: 600; color: var(--text); }
+  .quota-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+  .quota-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+  .quota-fill.low { background: var(--err); }
+  .quota-fill.mid { background: var(--warn); }
+  .quota-fill.ok { background: var(--ok); }
+  .quota-reset {
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fresh-box {
+    padding: 28px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .fresh-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
 
   .toast {
     position: fixed;
@@ -1160,6 +1259,7 @@ export function renderMiniAppHtml() {
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   }
   .toast.hidden { display: none; }
+  .hidden { display: none !important; }
 </style>
 </head>
 <body>
@@ -1335,6 +1435,7 @@ export function renderMiniAppHtml() {
     activeJobs: { acc1: null, acc2: null },
     jobs: [],
     selectedJobId: { acc1: '', acc2: '' },
+    freshSession: { acc1: true, acc2: true },
     viewMode: localStorage.getItem(VIEW_KEY) || 'acc1',
     composerTarget: 'acc1',
     drafts: { acc1: '', acc2: '', both: '' },
@@ -1443,12 +1544,13 @@ export function renderMiniAppHtml() {
   function getJobForAccount(accId) {
     const active = state.activeJobs && state.activeJobs[accId];
     if (active && active.status === 'running') return active;
+    if (state.freshSession && state.freshSession[accId]) return null;
     const selId = state.selectedJobId[accId];
     if (selId) {
       const found = state.jobs.find((j) => j.jobId === selId);
       if (found) return found;
     }
-    return state.jobs.find((j) => j.account === accId) || null;
+    return null;
   }
 
   function statusInfo(job) {
@@ -1536,6 +1638,7 @@ export function renderMiniAppHtml() {
 
     const sig = JSON.stringify({
       slot,
+      fresh: Boolean(state.freshSession[accId]),
       jobId: job?.jobId || '',
       status: job?.status || '',
       elapsed: job?.elapsedSec || 0,
@@ -1566,20 +1669,26 @@ export function renderMiniAppHtml() {
         '<div class="pane-title-row">' +
           '<span class="dot ' + st.cls + '"></span>' +
           '<span class="pane-title">' + label + '</span>' +
-          '<span class="status-txt ' + st.cls + '">' + esc(st.text) + '</span>' +
+          '<span class="status-txt ' + st.cls + '">' + esc(job ? st.text : 'Phiên mới') + '</span>' +
         '</div>' +
         '<div class="pane-sub">' + esc(metaParts.join(' · ')) + '</div>' +
       '</div>' +
       '<div class="pane-btns">' +
         (job && job.status === 'running'
           ? '<button class="btn btn-danger" type="button" data-stop="' + esc(job.jobId) + '">Dừng</button>'
-          : '') +
+          : (job ? '<button class="btn" type="button" data-new-sess="' + accId + '">Phiên mới</button>' : '')) +
         '<button class="btn" type="button" data-open-cfg="' + accId + '">Cấu hình</button>' +
       '</div>' +
     '</div>';
 
     if (!job) {
-      html += '<div class="empty-state">Chưa có tác vụ nào cho ' + label + '. Nhập yêu cầu hoặc dán ảnh ở thanh dưới để bắt đầu.</div>';
+      html += '<div class="fresh-box">' +
+        '<div class="fresh-title">Phiên mới · ' + label + '</div>' +
+        '<div>Nhập yêu cầu hoặc dán ảnh bên dưới để bắt đầu.</div>' +
+        (state.jobs.some((j) => j.account === accId)
+          ? '<button class="btn" type="button" data-open-hist="1">Mở lịch sử cũ</button>'
+          : '') +
+      '</div>';
       el.innerHTML = html;
       bindPaneEvents(el, accId, null);
       return;
@@ -1670,6 +1779,14 @@ export function renderMiniAppHtml() {
   function bindPaneEvents(el, accId, job) {
     const cfgBtn = el.querySelector('[data-open-cfg]');
     if (cfgBtn) cfgBtn.addEventListener('click', () => openConfigModal(accId));
+
+    const newSessBtn = el.querySelector('[data-new-sess]');
+    if (newSessBtn) {
+      newSessBtn.addEventListener('click', () => startFreshSession(accId));
+    }
+
+    const histBtn = el.querySelector('[data-open-hist]');
+    if (histBtn) histBtn.addEventListener('click', openHistoryModal);
 
     const stopBtn = el.querySelector('[data-stop]');
     if (stopBtn && job) {
@@ -1836,16 +1953,39 @@ export function renderMiniAppHtml() {
     }
   }
 
+  async function startFreshSession(accId) {
+    state.selectedJobId[accId] = '';
+    state.freshSession[accId] = true;
+    state.openSteps[accId] = false;
+    state.openPrompt[accId] = false;
+    state.renderSig[accId] = '';
+    renderAll();
+    try {
+      const res = await apiFetch('/api/agy/config', {
+        method: 'POST',
+        body: JSON.stringify({ account: accId, newSession: true })
+      });
+      if (res.state) state.serverState = res.state;
+      showToast('Đã mở phiên mới (' + (accId === 'acc2' ? 'TK 2' : 'TK 1') + ')');
+      renderAll();
+    } catch (err) {
+      showToast('Lỗi mở phiên mới: ' + err.message);
+    }
+  }
+
   async function submitPromptToAccount(accId, promptText, readyAttachments) {
+    const isFresh = Boolean(state.freshSession[accId]);
     const res = await apiFetch('/api/agy/jobs', {
       method: 'POST',
       body: JSON.stringify({
         account: accId,
         prompt: promptText,
-        attachments: readyAttachments
+        attachments: readyAttachments,
+        ...(isFresh ? { newSession: true } : {})
       })
     });
     if (res.job) {
+      state.freshSession[accId] = false;
       state.selectedJobId[accId] = res.job.jobId;
       state.activeJobs[accId] = res.job;
       state.jobs = [res.job].concat(state.jobs.filter((j) => j.jobId !== res.job.jobId)).slice(0, 30);
@@ -1923,6 +2063,13 @@ export function renderMiniAppHtml() {
         })
       });
       if (res.state) state.serverState = res.state;
+      if (newSession) {
+        state.selectedJobId[accId] = '';
+        state.freshSession[accId] = true;
+        state.openSteps[accId] = false;
+        state.openPrompt[accId] = false;
+        state.renderSig[accId] = '';
+      }
       document.getElementById('configModal').classList.add('hidden');
       showToast(newSession ? 'Đã mở phiên mới' : 'Đã lưu cấu hình');
       renderAll();
@@ -1949,6 +2096,7 @@ export function renderMiniAppHtml() {
         item.addEventListener('click', async () => {
           const jid = item.dataset.pickJob;
           const acc = item.dataset.pickAcc;
+          state.freshSession[acc] = false;
           state.selectedJobId[acc] = jid;
           if (state.viewMode !== 'both') {
             state.viewMode = acc;
@@ -1971,15 +2119,61 @@ export function renderMiniAppHtml() {
     document.getElementById('historyModal').classList.remove('hidden');
   }
 
+  function renderQuotaCard(title, accData) {
+    const parsed = accData && accData.parsed;
+    const items = parsed && Array.isArray(parsed.items) ? parsed.items : [];
+    const rawText = (parsed && parsed.cleanText) || (accData && accData.text) || 'Không có dữ liệu';
+    const metricHtml = (label, m) => {
+      if (!m) {
+        return '<div class="quota-metric"><div class="quota-metric-top"><span class="quota-metric-label">' + label + '</span><span class="quota-metric-val">—</span></div></div>';
+      }
+      const p = Number(m.percent || 0);
+      const cls = p <= 20 ? 'low' : (p <= 50 ? 'mid' : 'ok');
+      const resetTxt = m.resetVn ? ('Reset ' + m.resetVn) : (p >= 100 ? 'Đầy 100%' : '—');
+      return '<div class="quota-metric">' +
+        '<div class="quota-metric-top"><span class="quota-metric-label">' + label + '</span><span class="quota-metric-val">' + p + '%</span></div>' +
+        '<div class="quota-track"><div class="quota-fill ' + cls + '" style="width:' + p + '%"></div></div>' +
+        '<div class="quota-reset">' + esc(resetTxt) + '</div>' +
+      '</div>';
+    };
+
+    if (!items.length) {
+      return '<div class="quota-acc"><div class="quota-acc-head"><span>' + esc(title) + '</span></div><pre class="quota-pre">' + esc(rawText) + '</pre></div>';
+    }
+    return '<div class="quota-acc">' +
+      '<div class="quota-acc-head"><span>' + esc(title) + '</span></div>' +
+      items.map((g) => (
+        '<div class="quota-group">' +
+          '<div class="quota-group-name">' + esc(g.label) + '</div>' +
+          '<div class="quota-bars">' +
+            metricHtml('Giới hạn 5h', g.fiveHour) +
+            metricHtml('Giới hạn tuần', g.weekly) +
+          '</div>' +
+        '</div>'
+      )).join('') +
+    '</div>';
+  }
+
   async function loadQuota() {
     const body = document.getElementById('quotaBody');
     body.innerHTML = '<div class="empty-state">Đang tải quota...</div>';
     document.getElementById('quotaModal').classList.remove('hidden');
     try {
       const q = await apiFetch('/api/agy/quota');
+      const rawAll = '=== TK 1 ===\\n' + (q.acc1?.parsed?.cleanText || q.acc1?.text || '') + '\\n\\n=== TK 2 ===\\n' + (q.acc2?.parsed?.cleanText || q.acc2?.text || '');
       body.innerHTML =
-        '<div class="field"><label>TK 1</label><pre class="quota-pre">' + esc(q.acc1?.text || 'Không có dữ liệu') + '</pre></div>' +
-        '<div class="field"><label>TK 2</label><pre class="quota-pre">' + esc(q.acc2?.text || 'Không có dữ liệu') + '</pre></div>';
+        renderQuotaCard('TK 1 (aiths-vps-acc1)', q.acc1) +
+        renderQuotaCard('TK 2 (aiths-vps-acc2)', q.acc2) +
+        '<button id="btnQuotaRaw" class="btn" type="button">Xem chi tiết gốc</button>' +
+        '<pre id="quotaRawPre" class="quota-pre hidden">' + esc(rawAll) + '</pre>';
+      const rawBtn = document.getElementById('btnQuotaRaw');
+      const rawPre = document.getElementById('quotaRawPre');
+      if (rawBtn && rawPre) {
+        rawBtn.addEventListener('click', () => {
+          rawPre.classList.toggle('hidden');
+          rawBtn.textContent = rawPre.classList.contains('hidden') ? 'Xem chi tiết gốc' : 'Ẩn chi tiết gốc';
+        });
+      }
     } catch (err) {
       body.innerHTML = '<div class="err-bar">' + esc(err.message) + '</div>';
     }
@@ -1999,6 +2193,7 @@ export function renderMiniAppHtml() {
       if (initialJobParam) {
         const found = state.jobs.find((j) => j.jobId === initialJobParam);
         if (found && found.account) {
+          state.freshSession[found.account] = false;
           state.selectedJobId[found.account] = found.jobId;
           state.viewMode = found.account;
           state.composerTarget = found.account;

@@ -13,7 +13,8 @@ import {
   cacheJobSnapshot,
   loadCachedJobs,
   getCachedJob,
-  buildQuestionCardPayload
+  buildQuestionCardPayload,
+  parseQuotaSummary
 } from './agy.js';
 import {
   extractInteractiveQuestions,
@@ -243,6 +244,9 @@ test('verifyTelegramMiniAppInitData validates HMAC signature and admin allowlist
   assert.match(body, /overflow-x:\s*hidden/);
   assert.match(body, /overflow-wrap:\s*anywhere/);
   assert.match(body, /data-toggle-steps/);
+  assert.match(body, /freshSession/);
+  assert.match(body, /Giới hạn 5h/);
+  assert.match(body, /Giới hạn tuần/);
   assert.match(body, /renderSig/);
 
   // Validate inline Mini App JS compiles cleanly with zero syntax errors
@@ -251,4 +255,24 @@ test('verifyTelegramMiniAppInitData validates HMAC signature and admin allowlist
   for (const m of scriptMatches) {
     assert.doesNotThrow(() => new Function(m[1]), 'Inline Mini App JS must have valid syntax');
   }
+});
+
+test('parseQuotaSummary extracts 5h and weekly limits with VN time and strips spinners', () => {
+  const sample = [
+    '\r⠋ Fetching usage...\r⠙ Fetching usage...\rQuota:',
+    'Gemini Models          Weekly Limit Remaining     38%   2026-12-24 14:26 UTC',
+    'Gemini Models          Five Hour Limit Remaining  98%   2026-12-20 10:10 UTC',
+    'Claude and GPT models  Weekly Limit Remaining     52%   2026-12-24 14:47 UTC',
+    'Claude and GPT models  Five Hour Limit Remaining  100%  '
+  ].join('\n');
+  const parsed = parseQuotaSummary(sample);
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.items[0].label, 'Gemini');
+  assert.equal(parsed.items[0].fiveHour.percent, 98);
+  assert.equal(parsed.items[0].fiveHour.resetVn, '17:10 20/12');
+  assert.equal(parsed.items[0].weekly.percent, 38);
+  assert.equal(parsed.items[0].weekly.resetVn, '21:26 24/12');
+  assert.equal(parsed.items[1].label, 'Claude / GPT');
+  assert.equal(parsed.items[1].fiveHour.percent, 100);
+  assert.equal(parsed.items[1].fiveHour.resetVn, '');
 });

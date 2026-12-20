@@ -734,6 +734,70 @@ async function sendThinkingPicker(env, chatId, editMessageId = null) {
   });
 }
 
+function formatUtcToVnShort(utcStr) {
+  const m = String(utcStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s*UTC$/i);
+  if (!m) return String(utcStr || '').trim();
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  if (Number.isNaN(ms)) return String(utcStr || '').trim();
+  const vn = new Date(ms + 7 * 60 * 60 * 1000);
+  const hh = String(vn.getUTCHours()).padStart(2, '0');
+  const mm = String(vn.getUTCMinutes()).padStart(2, '0');
+  const dd = String(vn.getUTCDate()).padStart(2, '0');
+  const mo = String(vn.getUTCMonth() + 1).padStart(2, '0');
+  return `${hh}:${mm} ${dd}/${mo}`;
+}
+
+export function parseQuotaSummary(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '')
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*Fetching/i.test(l) && !/^Fetching usage/i.test(l) && !/^W\d{4}\s/.test(l));
+
+  const groups = new Map();
+  for (const line of cleaned) {
+    const m = line.match(/^(.+?)\s+(Weekly|Five Hour)\s+Limit\s+Remaining\s+(\d{1,3})%(?:\s+(.+))?$/i);
+    if (!m) continue;
+    const rawGroup = m[1].trim();
+    const kind = /^five/i.test(m[2]) ? 'fiveHour' : 'weekly';
+    const pct = Math.max(0, Math.min(100, Number(m[3])));
+    const resetUtc = (m[4] || '').trim();
+    const label = /gemini/i.test(rawGroup)
+      ? 'Gemini'
+      : (/claude|gpt/i.test(rawGroup) ? 'Claude / GPT' : rawGroup);
+
+    if (!groups.has(label)) {
+      groups.set(label, { label, fiveHour: null, weekly: null });
+    }
+    groups.get(label)[kind] = {
+      percent: pct,
+      resetUtc,
+      resetVn: resetUtc ? formatUtcToVnShort(resetUtc) : ''
+    };
+  }
+
+  return {
+    items: [...groups.values()],
+    cleanText: cleaned.join('\n')
+  };
+}
+
+function formatQuotaTelegramBlock(rawText) {
+  const parsed = parseQuotaSummary(rawText);
+  if (!parsed.items.length) {
+    return `<pre>${escapeHtml((parsed.cleanText || 'Không có dữ liệu').slice(0, 1200))}</pre>`;
+  }
+  return parsed.items.map((g) => {
+    const h5 = g.fiveHour
+      ? `<b>${g.fiveHour.percent}%</b>${g.fiveHour.resetVn ? ` <i>(${escapeHtml(g.fiveHour.resetVn)})</i>` : ''}`
+      : '—';
+    const wk = g.weekly
+      ? `<b>${g.weekly.percent}%</b>${g.weekly.resetVn ? ` <i>(${escapeHtml(g.weekly.resetVn)})</i>` : ''}`
+      : '—';
+    return `• <b>${escapeHtml(g.label)}</b> — 5h: ${h5} · Tuần: ${wk}`;
+  }).join('\n');
+}
+
 async function sendQuotaReport(env, chatId, editMessageId = null) {
   const state = await loadState(env, chatId);
   let data = null;
@@ -761,13 +825,13 @@ async function sendQuotaReport(env, chatId, editMessageId = null) {
   }
 
   const text = [
-    `📈 <b>Quota 2 tài khoản Antigravity</b> (đang chọn: <b>${accountLabel(state.account)}</b>)`,
+    `📈 <b>Quota còn lại (giờ VN)</b> · Đang chọn: <b>${accountLabel(state.account)}</b>`,
     '',
-    '<b>1️⃣ TK 1 (aiths-vps-acc1):</b>',
-    `<pre>${escapeHtml((data.acc1?.text || 'Không có dữ liệu').slice(0, 1400))}</pre>`,
+    '<b>TK 1</b> (<code>aiths-vps-acc1</code>)',
+    formatQuotaTelegramBlock(data.acc1?.text),
     '',
-    '<b>2️⃣ TK 2 (aiths-vps-acc2):</b>',
-    `<pre>${escapeHtml((data.acc2?.text || 'Không có dữ liệu').slice(0, 1400))}</pre>`
+    '<b>TK 2</b> (<code>aiths-vps-acc2</code>)',
+    formatQuotaTelegramBlock(data.acc2?.text)
   ].join('\n');
 
   if (editMessageId) {
