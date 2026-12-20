@@ -417,18 +417,18 @@ export function renderMiniAppHtml() {
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
-    --bg: #0c0f14;
-    --surface: #131720;
-    --surface-2: #1a202c;
-    --border: rgba(255, 255, 255, 0.08);
+    --bg: #1c2028;
+    --surface: #232832;
+    --surface-2: #2b313e;
+    --border: rgba(255, 255, 255, 0.09);
     --border-strong: rgba(255, 255, 255, 0.16);
-    --text: #e6eaf2;
-    --muted: #8b95a7;
-    --accent: #3b82f6;
-    --accent-soft: rgba(59, 130, 246, 0.14);
-    --ok: #22c55e;
-    --warn: #f59e0b;
-    --err: #ef4444;
+    --text: #d6dbe4;
+    --muted: #939cad;
+    --accent: #4c8bf5;
+    --accent-soft: rgba(76, 139, 245, 0.15);
+    --ok: #34c77b;
+    --warn: #e5a93b;
+    --err: #e56b6f;
     --radius: 10px;
     --composer-h: 76px;
   }
@@ -813,12 +813,13 @@ export function renderMiniAppHtml() {
     color: var(--muted);
   }
   .output-box {
-    background: var(--bg);
+    background: #1f242d;
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 10px 12px;
     font-size: 13.5px;
-    line-height: 1.55;
+    line-height: 1.58;
+    color: #d6dbe4;
     overflow-wrap: anywhere;
     word-break: break-word;
     min-width: 0;
@@ -826,7 +827,7 @@ export function renderMiniAppHtml() {
   }
   .output-box p { margin: 0 0 8px; }
   .output-box p:last-child { margin-bottom: 0; }
-  .output-box a { color: #60a5fa; text-decoration: underline; overflow-wrap: anywhere; }
+  .output-box a { color: #7bb0ff; text-decoration: underline; overflow-wrap: anywhere; }
   .output-box code {
     background: var(--surface-2);
     border-radius: 4px;
@@ -837,7 +838,7 @@ export function renderMiniAppHtml() {
     word-break: break-word;
   }
   .output-box pre {
-    background: #080a0e;
+    background: #181c23;
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 8px 10px;
@@ -905,7 +906,7 @@ export function renderMiniAppHtml() {
     right: 0;
     bottom: 0;
     z-index: 40;
-    background: rgba(12, 15, 20, 0.96);
+    background: rgba(28, 32, 40, 0.96);
     backdrop-filter: blur(10px);
     border-top: 1px solid var(--border);
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
