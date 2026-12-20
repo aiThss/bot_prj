@@ -19,7 +19,14 @@ import {
 import { processAndSendMedia } from './downloader.js';
 import { isTikTokUrl, processAndSendTikTok } from './tiktok.js';
 import { handleDokployWebhook } from './dokploy.js';
-import { handleAgyCommand, handleAgyCallback, handleAgyReply } from './agy.js';
+import {
+  handleAgyCommand,
+  handleAgyCallback,
+  handleAgyReply,
+  handleAgyDirectAccountCommand,
+  getMiniAppUrl
+} from './agy.js';
+import { handleAgyMiniAppRequest } from './agy-miniapp.js';
 
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
 const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
@@ -29,7 +36,9 @@ const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm v�
 const GO_SHORTENER_URL = 'https://go.aiths.cloud';
 
 const BOT_COMMANDS = [
-  { command: 'agy', description: 'Điều khiển Antigravity AI trên VPS (Admin)' },
+  { command: 'agy', description: 'Bảng điều khiển & Mini App Antigravity 2 TK (Admin)' },
+  { command: 'agy1', description: 'Giao việc trực tiếp cho Antigravity TK 1 (song song)' },
+  { command: 'agy2', description: 'Giao việc trực tiếp cho Antigravity TK 2 (song song)' },
   { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
@@ -50,7 +59,7 @@ const HELP_TEXT = [
   '========================================',
   '',
   '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
-  '• 🤖 <b>Antigravity VPS AI:</b> Gõ <code>/agy</code> mở bảng điều khiển, <code>/agy &lt;yêu cầu&gt;</code> giao việc trực tiếp trên VPS (hoặc Reply tin nhắn kết quả để chat tiếp).',
+  '• 🤖 <b>Antigravity VPS AI (Song song 2 TK + Mini App):</b> Gõ <code>/agy</code> mở bảng điều khiển &amp; Mini App Live, <code>/agy1 &lt;task&gt;</code> &amp; <code>/agy2 &lt;task&gt;</code> chạy song song không cần đổi TK (hoặc Reply tin nhắn kết quả để chat tiếp).',
   '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
@@ -946,8 +955,9 @@ async function handleCallbackQuery(env, cb) {
 async function handleMessage(env, msg) {
   const chatId = msg.chat?.id;
   const fromId = msg.from?.id;
-  const text = String(msg.text || '').trim();
-  if (!chatId || !text) return;
+  const text = String(msg.text || msg.caption || '').trim();
+  const hasMedia = Boolean((Array.isArray(msg.photo) && msg.photo.length > 0) || msg.document);
+  if (!chatId || (!text && !hasMedia)) return;
 
   if (text.startsWith('/')) {
     const firstSpace = text.indexOf(' ');
@@ -958,12 +968,21 @@ async function handleMessage(env, msg) {
       return sendMessage(env, chatId, HELP_TEXT, {
         parse_mode: 'HTML',
         reply_markup: {
-          inline_keyboard: [[{ text: '🔗 Mở Mini App Rút Gọn Link (go.aiths.cloud)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]]
+          inline_keyboard: [
+            [{ text: '📱 Mở Antigravity Mini App (Live 2 TK)', web_app: { url: getMiniAppUrl(env) } }],
+            [{ text: '🔗 Mở Mini App Rút Gọn Link (go.aiths.cloud)', web_app: { url: `${GO_SHORTENER_URL}/mini` } }]
+          ]
         }
       });
     }
     if (cmd === 'agy') {
-      return handleAgyCommand(env, chatId, arg);
+      return handleAgyCommand(env, chatId, arg, msg);
+    }
+    if (cmd === 'agy1') {
+      return handleAgyDirectAccountCommand(env, chatId, 'acc1', arg, msg);
+    }
+    if (cmd === 'agy2') {
+      return handleAgyDirectAccountCommand(env, chatId, 'acc2', arg, msg);
     }
     if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
       const adminIds = getAdminChatIds(env);
@@ -1165,6 +1184,10 @@ export default {
     }
     if (request.method === 'GET' && pathname === '/open') {
       return handleOpenRedirect(request);
+    }
+    if (pathname === '/agy-app' || pathname === '/agy-app/' || pathname.startsWith('/api/agy/')) {
+      const miniRes = await handleAgyMiniAppRequest(request, env);
+      if (miniRes) return miniRes;
     }
     if (request.method === 'POST' && pathname === '/webhook/github') {
       return handleGithubWebhook(request, env);

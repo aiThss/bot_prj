@@ -1,10 +1,20 @@
 # HANDOFF — Bot Git & Ops `@control_prj_bot` (`https://git.aiths.cloud`)
-Updated: 2026-12-19
+Updated: 2026-12-20
 
-## Antigravity VPS Control (`/agy`)
-- **Module**: `src/agy.js` (unit test: `node --test src/agy.test.js`).
+## Antigravity VPS Control (`/agy`, `/agy1`, `/agy2` & Mini App `/agy-app`)
+- **Modules**: `src/agy.js`, `src/agy-questions.js`, `src/agy-miniapp.js` (unit test: `node --test src/agy.test.js`).
 - **Kiến trúc**: `bot-prj` (Docker Swarm) gọi host bridge `agy-bridge.service` tại `http://172.18.0.1:18765` (chỉ mở nội bộ `docker_gwbridge`, xác thực `X-Internal-Secret: VPS_AUTH_SECRET`, source tại `oracle/agy-bridge/server.mjs` → `/opt/agy-bridge/server.mjs`).
-- **Tính năng (chỉ `ADMIN_CHAT_IDS`)**: `/agy` mở bảng điều khiển hỗ trợ **2 tài khoản song song** (`TK 1` `aiths-vps-acc1` ↔ `TK 2` `aiths-vps-acc2`), nút chuyển TK 1 chạm (`👤 Đổi TK`), xem Quota 2 TK (`/agy quota`), link PWA `antigravity.google.com`, đổi project `/home/ubuntu/workspace/*`, đổi mode `auto`/`plan`/`sandbox`, giữ `conversationId` riêng từng TK, dừng tác vụ, restart Remote Control; **Reply** thẳng vào tin nhắn kết quả để chat tiếp không cần gõ `/agy`.
+- **Chạy song song 2 TK không cần đổi thủ công**:
+  - `agy-bridge` dùng lock riêng theo từng tài khoản (`activeJobByAccount = { acc1, acc2 }`) và `bot-prj` lưu cấu hình độc lập (`project`, `conversationId`, `mode`, `model`, `effort`) cho từng TK.
+  - Giao việc thẳng: `/agy1 <task>` (hoặc `/agy 1 <task>`), `/agy2 <task>` (hoặc `/agy 2 <task>`), `/agy both <task>`, hoặc **Reply** vào tin nhắn kết quả của TK nào tự nối đúng TK & phiên đó. Nếu TK đang chọn bận và TK còn lại rảnh, hiện nút `⚡ Chạy song song ngay bằng TK 1/2`.
+- **Khung chọn Option (cho `/grill-me`, `ask_question`, `/plan`...)**:
+  - `agy-bridge` bắt sự kiện `ask_question` trong `stream-json` + `src/agy-questions.js` có fallback nhận diện câu hỏi lựa chọn trong text (tránh false-positive với danh sách thường).
+  - Trên Telegram: dựng nút inline chọn 1 đáp án, checkbox chọn nhiều (`☑️/⬜` + `✅ Gửi lựa chọn`), hoặc `✏️ Nhập ý khác` (`ForceReply`), tự nối tiếp đúng phiên & tài khoản.
+- **Cache tiến độ bền vững & Telegram Mini App (`https://git.aiths.cloud/agy-app`)**:
+  - `agy-bridge` lưu lịch sử + timeline bước + partial output ra file cache đĩa (`AGY_BRIDGE_CACHE_FILE`), hỗ trợ `POST /uploads` (ảnh đính kèm lưu tạm tại `/home/ubuntu/workspace/.agy-uploads/`, tự dọn sau 24h) và chạy `sudo -u agy1/agy2 -g ubuntu` với `umask 0002` (khắc phục triệt để lỗi lệch quyền file với `ubuntu`/Syncthing).
+  - Hỗ trợ **gửi ảnh trực tiếp trên Telegram** (ảnh kèm caption `/agy`, `/agy1`, `/agy2` hoặc reply ảnh) và **chọn/dán ảnh `Ctrl+V` trên Mini App** (`/api/agy/upload`).
+  - Giao diện Mini App `/agy-app` tối giản (ít màu mè, chống tràn ngang tuyệt đối `overflow-x: hidden` + `overflow-wrap: anywhere`), **thu gọn tiến độ lệnh theo nút bấm** (bấm mới mở), Cấu hình/Quota/Lịch sử/Lệnh nhanh nằm trong popup/modal gọn gàng, hiển thị live `partialText` ngay cả khi đang chạy hoặc timeout.
+  - Cả `agy1` và `agy2` đã đồng bộ sẵn `gh` (`aiThss`, scopes `gist,read:org,repo,workflow`) + `.gitconfig` để `git push` trực tiếp không cần đăng nhập lại.
 
 ## Dokploy Custom Notification (`POST /webhook/dokploy`)
 - **Module**: `src/dokploy.js` (unit test: `node --test src/dokploy.test.js`).
