@@ -261,8 +261,8 @@ test('parseQuotaSummary extracts 5h and weekly limits with VN time and strips sp
   const sample = [
     '\r⠋ Fetching usage...\r⠙ Fetching usage...\rQuota:',
     'Gemini Models          Weekly Limit Remaining     38%   2026-12-24 14:26 UTC',
-    'Gemini Models          Five Hour Limit Remaining  98%   2026-12-20 10:10 UTC',
-    'Claude and GPT models  Weekly Limit Remaining     52%   2026-12-24 14:47 UTC',
+    'Gemini Models          Five Hour Limit Remaining  98%   2026-12-20T10:10:19Z',
+    'Claude and GPT models  Weekly Limit Remaining     52%   2026-12-24T14:47:24Z',
     'Claude and GPT models  Five Hour Limit Remaining  100%  '
   ].join('\n');
   const parsed = parseQuotaSummary(sample);

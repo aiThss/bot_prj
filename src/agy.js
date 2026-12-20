@@ -735,10 +735,16 @@ async function sendThinkingPicker(env, chatId, editMessageId = null) {
 }
 
 function formatUtcToVnShort(utcStr) {
-  const m = String(utcStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})\s*UTC$/i);
-  if (!m) return String(utcStr || '').trim();
-  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
-  if (Number.isNaN(ms)) return String(utcStr || '').trim();
+  const raw = String(utcStr || '').trim();
+  if (!raw) return '';
+  let ms = NaN;
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{2}):(\d{2})(?::(\d{2}))?(?:\s*UTC|Z)?$/i);
+  if (m) {
+    ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+  } else {
+    ms = Date.parse(raw);
+  }
+  if (Number.isNaN(ms)) return raw;
   const vn = new Date(ms + 7 * 60 * 60 * 1000);
   const hh = String(vn.getUTCHours()).padStart(2, '0');
   const mm = String(vn.getUTCMinutes()).padStart(2, '0');
