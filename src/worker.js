@@ -27,6 +27,11 @@ import {
   getMiniAppUrl
 } from './agy.js';
 import { handleAgyMiniAppRequest } from './agy-miniapp.js';
+import {
+  handleFlasherCommand,
+  handleFlasherCallback,
+  handleInternalFlasherRequest
+} from './flasher.js';
 
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
 const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
@@ -39,6 +44,7 @@ const BOT_COMMANDS = [
   { command: 'agy', description: 'Bảng điều khiển & Mini App Antigravity 2 TK (Admin)' },
   { command: 'agy1', description: 'Giao việc trực tiếp cho Antigravity TK 1 (song song)' },
   { command: 'agy2', description: 'Giao việc trực tiếp cho Antigravity TK 2 (song song)' },
+  { command: 'flasher', description: 'Xem & duyệt gói OnePlus Flasher 1 chạm (Admin)' },
   { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
@@ -61,6 +67,7 @@ const HELP_TEXT = [
   '🌟 <b>1. CÁC CHỨC NĂNG CHÍNH:</b>',
   '• 🤖 <b>Antigravity VPS AI (Song song 2 TK + Mini App):</b> Gõ <code>/agy</code> mở bảng điều khiển &amp; Mini App Live, <code>/agy1 &lt;task&gt;</code> &amp; <code>/agy2 &lt;task&gt;</code> chạy song song không cần đổi TK (hoặc Reply tin nhắn kết quả để chat tiếp).',
   '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
+  '• 📦 <b>OnePlus Flasher:</b> Gõ <code>/flasher</code> để xem danh sách gói build, tải thử &amp; duyệt công khai 1 chạm.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
   '• ⏰ <b>Research Website Hàng Ngày (07:00 AM):</b> Quét danh sách web phim/truyện tự động qua Cloudflare Cron.',
@@ -843,6 +850,10 @@ async function handleCallbackQuery(env, cb) {
     return handleAgyCallback(env, cb);
   }
 
+  if (data.startsWith('fl:')) {
+    return handleFlasherCallback(env, cb);
+  }
+
   if (data === 'adm:revoke_all' || /^adm:(ok|no):([a-f0-9-]{16,64})$/i.test(data)) {
     return handleAdminHubCallback(env, cb, data);
   }
@@ -983,6 +994,9 @@ async function handleMessage(env, msg) {
     }
     if (cmd === 'agy2') {
       return handleAgyDirectAccountCommand(env, chatId, 'acc2', arg, msg);
+    }
+    if (cmd === 'flasher') {
+      return handleFlasherCommand(env, chatId);
     }
     if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
       const adminIds = getAdminChatIds(env);
@@ -1200,6 +1214,9 @@ export default {
     }
     if (request.method === 'POST' && pathname === '/internal/admin-auth/notify') {
       return handleAdminHubNotify(request, env);
+    }
+    if (pathname.startsWith('/internal/flasher/')) {
+      return handleInternalFlasherRequest(request, env, pathname, jsonResponse);
     }
     if (request.method === 'POST' && pathname === '/internal/vps-auth/request') {
       return handleVpsAuthRequest(request, env);

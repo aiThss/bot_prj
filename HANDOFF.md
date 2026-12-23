@@ -16,6 +16,12 @@ Updated: 2026-12-20
   - Giao diện Mini App `/agy-app` tối giản (ít màu mè, chống tràn ngang tuyệt đối `overflow-x: hidden` + `overflow-wrap: anywhere`), **thu gọn tiến độ lệnh theo nút bấm** (bấm mới mở), Cấu hình/Quota/Lịch sử/Lệnh nhanh nằm trong popup/modal gọn gàng, hiển thị live `partialText` ngay cả khi đang chạy hoặc timeout.
   - Cả `agy1` và `agy2` đã đồng bộ sẵn `gh` (`aiThss`, scopes `gist,read:org,repo,workflow`) + `.gitconfig` để `git push` trực tiếp không cần đăng nhập lại.
 
+## OnePlus Flasher 1-Tap Approval (`/flasher` & `/internal/flasher/*`)
+- **Module**: `src/flasher.js` (unit test: `node --test src/flasher.test.js`).
+- **Kiến trúc**: `bot-prj` gọi `agy-bridge` (`GET /flasher/status`, `POST /flasher/action`, `GET /flasher/log/:id` qua `X-Internal-Secret: VPS_AUTH_SECRET`), `agy-bridge` chạy trực tiếp `docker exec oneplus-flasher flasherctl ...`.
+- **Telegram**: lệnh `/flasher` hiển thị danh sách build kèm nút inline `✅ Duyệt`, `🗑️ Xóa`, `⬇️ Gỡ`, `🔄 Build lại`, `🔍 Quét OTA mới`, và xử lý nút bấm `fl:*` gắn sẵn trên thông báo build xong của `oneplus-flasher`.
+- **Admin Hub**: mở `/internal/flasher/{status,action,log/:id}` (xác thực `X-Internal-Secret: INTERNAL_AUTH_SECRET`) để `admin.aiths.cloud` hiển thị danh sách & duyệt gói trực tiếp.
+
 ## Dokploy Custom Notification (`POST /webhook/dokploy`)
 - **Module**: `src/dokploy.js` (unit test: `node --test src/dokploy.test.js`).
 - **Xác thực**: header `X-Dokploy-Secret` (hoặc `Authorization: Bearer <secret>`) đối chiếu `DOKPLOY_WEBHOOK_SECRET` (lưu trên Docker Swarm service `bot-prj` và `application.env` của `app_bot_prj_00001` trong `dokploy-postgres`; không lưu trong Git).
