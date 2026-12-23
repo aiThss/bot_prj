@@ -43,10 +43,20 @@ async function main() {
         const hooksResponse = await axios.get(`https://api.github.com/repos/${repoFullName}/hooks`, { headers });
         const existingHooks = hooksResponse.data || [];
 
-        const isAlreadyAdded = existingHooks.some(hook => hook.config?.url === webhookUrl);
+        const existingHook = existingHooks.find(hook => hook.config?.url === webhookUrl);
+        const wantedEvents = ['push', 'workflow_run'];
 
-        if (isAlreadyAdded) {
-          console.log(`  ✅ Webhook đã tồn tại trong ${repoFullName}. Bỏ qua.`);
+        if (existingHook) {
+          const currentEvents = Array.isArray(existingHook.events) ? existingHook.events : [];
+          const missing = wantedEvents.filter(ev => !currentEvents.includes(ev));
+          if (missing.length === 0) {
+            console.log(`  ✅ Webhook đã có đủ [${wantedEvents.join(', ')}] trong ${repoFullName}. Bỏ qua.`);
+            continue;
+          }
+          await axios.patch(`https://api.github.com/repos/${repoFullName}/hooks/${existingHook.id}`, {
+            events: [...new Set([...currentEvents, ...wantedEvents])]
+          }, { headers });
+          console.log(`  🔄 Đã bổ sung event [${missing.join(', ')}] cho Webhook trong ${repoFullName}!`);
           continue;
         }
 
@@ -54,7 +64,7 @@ async function main() {
         await axios.post(`https://api.github.com/repos/${repoFullName}/hooks`, {
           name: 'web',
           active: true,
-          events: ['push'],
+          events: wantedEvents,
           config: {
             url: webhookUrl,
             content_type: 'json',

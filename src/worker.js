@@ -32,6 +32,12 @@ import {
   handleFlasherCallback,
   handleInternalFlasherRequest
 } from './flasher.js';
+import {
+  verifyGithubSignature,
+  handleWorkflowRunWebhook,
+  handleActionsCommand,
+  handleActionsCallback
+} from './github-actions.js';
 
 const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
 const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
@@ -45,6 +51,8 @@ const BOT_COMMANDS = [
   { command: 'agy1', description: 'Giao việc trực tiếp cho Antigravity TK 1 (song song)' },
   { command: 'agy2', description: 'Giao việc trực tiếp cho Antigravity TK 2 (song song)' },
   { command: 'flasher', description: 'Xem & duyệt gói OnePlus Flasher 1 chạm (Admin)' },
+  { command: 'actions', description: 'Xem nhanh log & trạng thái build GitHub Actions (PASS/FAIL)' },
+  { command: 'ci', description: 'Lệnh tắt của /actions (check nhanh build GitHub)' },
   { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
   { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
@@ -68,6 +76,7 @@ const HELP_TEXT = [
   '• 🤖 <b>Antigravity VPS AI (Song song 2 TK + Mini App):</b> Gõ <code>/agy</code> mở bảng điều khiển &amp; Mini App Live, <code>/agy1 &lt;task&gt;</code> &amp; <code>/agy2 &lt;task&gt;</code> chạy song song không cần đổi TK (hoặc Reply tin nhắn kết quả để chat tiếp).',
   '• 🔗 <b>Rút Gọn Link (Mini App):</b> Gõ <code>/go</code> để mở Mini App <code>go.aiths.cloud</code> hoặc <code>/go &lt;url&gt; [slug]</code> để rút gọn nhanh.',
   '• 📦 <b>OnePlus Flasher:</b> Gõ <code>/flasher</code> để xem danh sách gói build, tải thử &amp; duyệt công khai 1 chạm.',
+  '• ⚙️ <b>GitHub Actions CI/Build:</b> Tự báo <b>PASS / FAIL + log lỗi</b> qua Webhook &amp; gõ <code>/actions</code> (hoặc <code>/ci &lt;repo&gt;</code>) để xem nhanh trạng thái, chi tiết step và re-run.',
   '• 🛠️ <b>Báo Commit GitHub:</b> Nhận Webhook GitHub & AI Gemini tóm tắt thay đổi bằng tiếng Việt.',
   '• 🚀 <b>Báo Deploy Dokploy / Vite:</b> Gửi thông báo deploy & link mở Chrome.',
   '• ⏰ <b>Research Website Hàng Ngày (07:00 AM):</b> Quét danh sách web phim/truyện tự động qua Cloudflare Cron.',
@@ -135,7 +144,22 @@ async function handleGithubWebhook(request, env) {
   const githubEvent = request.headers.get('x-github-event');
   if (githubEvent === 'ping') return jsonResponse({ message: 'pong' });
 
-  const payload = await request.json().catch(() => ({}));
+  const rawBody = await request.text();
+  if (!(await verifyGithubSignature(request, rawBody, env))) {
+    return jsonResponse({ error: 'Invalid GitHub webhook signature' }, 401);
+  }
+
+  let payload = {};
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : {};
+  } catch (_) {
+    return jsonResponse({ error: 'Invalid JSON payload' }, 400);
+  }
+
+  if (githubEvent === 'workflow_run') {
+    return handleWorkflowRunWebhook(env, payload, jsonResponse);
+  }
+
   const ref = payload.ref || '';
   const branch = ref.replace('refs/heads/', '') || 'unknown-branch';
   const repoName = payload.repository?.name || 'Unknown Repository';
@@ -854,6 +878,10 @@ async function handleCallbackQuery(env, cb) {
     return handleFlasherCallback(env, cb);
   }
 
+  if (data.startsWith('gha:')) {
+    return handleActionsCallback(env, cb);
+  }
+
   if (data === 'adm:revoke_all' || /^adm:(ok|no):([a-f0-9-]{16,64})$/i.test(data)) {
     return handleAdminHubCallback(env, cb, data);
   }
@@ -997,6 +1025,9 @@ async function handleMessage(env, msg) {
     }
     if (cmd === 'flasher') {
       return handleFlasherCommand(env, chatId);
+    }
+    if (cmd === 'actions' || cmd === 'ci' || cmd === 'gha') {
+      return handleActionsCommand(env, chatId, arg);
     }
     if (cmd === 'go' || cmd === 'short' || cmd === 'rutgon') {
       const adminIds = getAdminChatIds(env);

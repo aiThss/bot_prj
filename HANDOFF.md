@@ -22,6 +22,12 @@ Updated: 2026-12-20
 - **Telegram**: lệnh `/flasher` hiển thị danh sách build kèm nút inline `✅ Duyệt`, `🗑️ Xóa`, `⬇️ Gỡ`, `🔄 Build lại`, `🔍 Quét OTA mới`, và xử lý nút bấm `fl:*` gắn sẵn trên thông báo build xong của `oneplus-flasher`.
 - **Admin Hub**: mở `/internal/flasher/{status,action,log/:id}` (xác thực `X-Internal-Secret: INTERNAL_AUTH_SECRET`) để `admin.aiths.cloud` hiển thị danh sách & duyệt gói trực tiếp.
 
+## GitHub Actions Log & Build Monitor (`/actions`, `/ci` & `POST /webhook/github` `workflow_run`)
+- **Module**: `src/github-actions.js` (unit test: `node --test src/github-actions.test.js`).
+- **Webhook tự động**: `POST /webhook/github` xử lý thêm event `workflow_run` (`action=completed`), tự báo **✅ PASS / ❌ FAIL / ⏱️ TIMEOUT / ⚪ CANCELLED**, kèm danh sách job/step lỗi + trích đoạn raw log lỗi (lọc mã ANSI/timestamp) và nút inline `🔍 Xem jobs`, `📄 Xem log lỗi`, `🔄 Chạy lại (Re-run)`, `🔗 Mở GitHub`.
+- **Telegram lệnh nhanh**: `/actions` (hoặc `/ci`, `/gha`) hiện tổng quan trạng thái build mới nhất các repo; `/actions <tên-repo>` xem 6 lượt build gần nhất, bấm vào từng run xem jobs/steps, tải log lỗi trực tiếp và bấm re-run failed jobs.
+- **Biến môi trường tùy chọn**: `GITHUB_TOKEN` (cần để tải raw log lỗi, xem repo private & re-run), `GITHUB_WEBHOOK_SECRET`, `GITHUB_DEFAULT_OWNER` (`aiThss`), `GITHUB_WATCH_REPOS`.
+
 ## Dokploy Custom Notification (`POST /webhook/dokploy`)
 - **Module**: `src/dokploy.js` (unit test: `node --test src/dokploy.test.js`).
 - **Xác thực**: header `X-Dokploy-Secret` (hoặc `Authorization: Bearer <secret>`) đối chiếu `DOKPLOY_WEBHOOK_SECRET` (lưu trên Docker Swarm service `bot-prj` và `application.env` của `app_bot_prj_00001` trong `dokploy-postgres`; không lưu trong Git).
