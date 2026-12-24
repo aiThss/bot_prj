@@ -6,13 +6,13 @@ import axios from 'axios';
  * Cách dùng:
  * 1. Lấy Personal Access Token từ GitHub: Settings -> Developer Settings -> Personal access tokens (Tokens classic) -> Chọn quyền 'repo' & 'admin:repo_hook'.
  * 2. Chạy lệnh:
- *    node scripts/add-webhook-to-all-repos.mjs <GITHUB_TOKEN> <WEBHOOK_URL>
+ *    node scripts/add-webhook-to-all-repos.mjs <GITHUB_TOKEN> <WEBHOOK_URL> [WEBHOOK_SECRET]
  * 
  * Ví dụ:
- *    node scripts/add-webhook-to-all-repos.mjs ghp_xxxxxx https://bot-prj.yourdomain.com/webhook/github
+ *    node scripts/add-webhook-to-all-repos.mjs ghp_xxxxxx https://bot-prj.yourdomain.com/webhook/github my_secret
  */
 
-const [token, webhookUrl] = process.argv.slice(2);
+const [token, webhookUrl, webhookSecret] = process.argv.slice(2);
 
 if (!token || !webhookUrl) {
   console.error('❌ Thiếu tham số!');
@@ -49,14 +49,23 @@ async function main() {
         if (existingHook) {
           const currentEvents = Array.isArray(existingHook.events) ? existingHook.events : [];
           const missing = wantedEvents.filter(ev => !currentEvents.includes(ev));
-          if (missing.length === 0) {
+          if (missing.length === 0 && !webhookSecret) {
             console.log(`  ✅ Webhook đã có đủ [${wantedEvents.join(', ')}] trong ${repoFullName}. Bỏ qua.`);
             continue;
           }
-          await axios.patch(`https://api.github.com/repos/${repoFullName}/hooks/${existingHook.id}`, {
+          const patchBody = {
             events: [...new Set([...currentEvents, ...wantedEvents])]
-          }, { headers });
-          console.log(`  🔄 Đã bổ sung event [${missing.join(', ')}] cho Webhook trong ${repoFullName}!`);
+          };
+          if (webhookSecret) {
+            patchBody.config = {
+              url: webhookUrl,
+              content_type: 'json',
+              insecure_ssl: '0',
+              secret: webhookSecret
+            };
+          }
+          await axios.patch(`https://api.github.com/repos/${repoFullName}/hooks/${existingHook.id}`, patchBody, { headers });
+          console.log(`  🔄 Đã cập nhật Webhook trong ${repoFullName}!`);
           continue;
         }
 
@@ -68,7 +77,8 @@ async function main() {
           config: {
             url: webhookUrl,
             content_type: 'json',
-            insecure_ssl: '0'
+            insecure_ssl: '0',
+            ...(webhookSecret ? { secret: webhookSecret } : {})
           }
         }, { headers });
 
