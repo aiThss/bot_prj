@@ -26,7 +26,7 @@ export async function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
   }
 }
 
-export async function telegramApi(env, method, payload = {}) {
+export async function telegramApi(env, method, payload = {}, timeoutMs = 60000) {
   const isFormData = payload instanceof FormData;
   const res = await fetchWithTimeout(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
@@ -37,7 +37,7 @@ export async function telegramApi(env, method, payload = {}) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload)
         },
-    60000
+    timeoutMs
   );
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.ok === false) {

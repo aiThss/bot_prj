@@ -1,5 +1,15 @@
 # HANDOFF — Bot Git & Ops `@control_prj_bot` (`https://git.aiths.cloud`)
-Updated: 2026-12-20
+Updated: 2026-12-25
+
+## Facebook Video Downloader — Public & Private (`/fb`, `/fbcookie`, tự nhận diện link)
+- **Module**: `src/facebook.js` (unit test: `node --test src/facebook.test.js`), cài sẵn `yt-dlp` + `ffmpeg` + `python3` trong `Dockerfile` (tương thích cả ARM64 & AMD64).
+- **Nhận diện tự động**: gửi trực tiếp link Facebook (`watch`, `reel/reels`, `videos`, `video.php`, `share/v|r|p`, `groups/.../posts|permalink|videos`, `stories`, `story.php`, `permalink.php`, `fb.watch`, `fb.gg/v/...`, `m/mbasic/web/fb.com`) vào chat hoặc dùng `/fb <url>`, `/fb private <url>`, `/dl <url>`, `/getlink <url>` (bỏ qua link profile/trang chủ tránh nhận nhầm).
+- **Cơ chế 2 bước an toàn cho tài khoản**:
+  1. Thử tải chế độ **Public** không kèm cookie trước (`yt-dlp` ưu tiên H.264/AAC ≤ 47 MB để tương thích trình phát Telegram + vượt giới hạn 50 MB Bot API; fallback HTML/JSON extractor + thử lại `video_id` nhúng).
+  2. Nếu bị chặn đăng nhập / video riêng tư / nhóm kín / story: chỉ **Admin (`ADMIN_CHAT_IDS`)** mới tự động fallback sang chế độ **Private** dùng cookie tài khoản (file tạm `0600`, xóa ngay sau khi xong). Video > 50 MB sẽ trả link tải trực tiếp thay vì lỗi.
+- **Quản lý cookie (`/fbcookie` — chỉ Admin trong chat riêng DM)**:
+  - Hỗ trợ nạp 3 định dạng: file `cookies.txt` Netscape (hỗ trợ cả `#HttpOnly_`), JSON từ Cookie-Editor, hoặc chuỗi `c_user=...; xs=...` (và fallback biến môi trường `FACEBOOK_COOKIES` / `FACEBOOK_COOKIES_FILE`).
+  - Tự xóa ngay tin nhắn chứa cookie của user, kiểm tra `c_user` & `xs`, test trực tiếp phiên đăng nhập với `facebook.com/me`, lưu bền vững trong `BOT_KV` (`/data/bot-prj-kv.sqlite`), hỗ trợ `/fbcookie test`, `/fbcookie clear`, `/fbcookie guide`.
 
 ## Antigravity VPS Control (`/agy`, `/agy1`, `/agy2` & Mini App `/agy-app`)
 - **Modules**: `src/agy.js`, `src/agy-questions.js`, `src/agy-miniapp.js` (unit test: `node --test src/agy.test.js`).

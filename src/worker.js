@@ -18,6 +18,17 @@ import {
 } from './tracker.js';
 import { processAndSendMedia } from './downloader.js';
 import { isTikTokUrl, processAndSendTikTok } from './tiktok.js';
+import {
+  FB_INPUT_PROMPT,
+  FB_COOKIE_INPUT_PROMPT,
+  isFacebookUrl,
+  extractFacebookUrl,
+  processAndSendFacebook,
+  handleFacebookCommand,
+  handleFacebookCookieCommand,
+  handleFacebookCookieReply,
+  handleFacebookCallback
+} from './facebook.js';
 import { handleDokployWebhook } from './dokploy.js';
 import {
   handleAgyCommand,
@@ -39,8 +50,8 @@ import {
   handleActionsCallback
 } from './github-actions.js';
 
-const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim hoặc tập truyện bạn muốn tải về Telegram:';
-const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok để lấy video/ảnh/nhạc không logo:';
+const DOWNLOAD_INPUT_PROMPT = '📥 Nhập đường dẫn URL phim, truyện hoặc video (TikTok/Facebook) bạn muốn tải về Telegram:';
+const GETLINK_INPUT_PROMPT = '🎵 Nhập link TikTok hoặc Facebook để tải video/ảnh/nhạc:';
 const SEARCH_TITLE_PROMPT = '🔍 Nhập tên phim/truyện cần tìm:';
 const ADD_INPUT_PROMPT = '🌐 Nhập URL hoặc [Tên Web + URL] cần thêm vào danh sách theo dõi:';
 
@@ -55,8 +66,10 @@ const BOT_COMMANDS = [
   { command: 'ci', description: 'Lệnh tắt của /actions (check nhanh build GitHub)' },
   { command: 'go', description: 'Mở Mini App rút gọn link riêng (Admin go.aiths.cloud)' },
   { command: 'search', description: 'Tìm kiếm phim/truyện trên Web cụ thể hoặc tất cả web' },
-  { command: 'dl', description: 'Tải media/video/truyện trực tiếp vào Telegram: /dl <url>' },
-  { command: 'getlink', description: 'Tải TikTok ảnh/nhạc/video không logo: /getlink <url>' },
+  { command: 'dl', description: 'Tải media/video/truyện (gồm TikTok & Facebook): /dl <url>' },
+  { command: 'fb', description: 'Tải video Facebook (public & private): /fb <url>' },
+  { command: 'fbcookie', description: 'Quản lý cookie Facebook để tải video private (Admin DM)' },
+  { command: 'getlink', description: 'Tải TikTok không logo hoặc video Facebook: /getlink <url>' },
   { command: 'checkin', description: 'Thông tin lịch điểm danh Userbot (GitHub Actions)' },
   { command: 'ai', description: 'Kiểm tra trạng thái Google Gemini AI API' },
   { command: 'add', description: 'Thêm web mới vào danh sách theo dõi: /add <url>' },
@@ -83,6 +96,7 @@ const HELP_TEXT = [
   '• 🧠 <b>AI Smart Search:</b> Tìm phim/truyện thông minh (<code>/search</code>, <code>/find</code>, <code>/tim</code>).',
   '• 📥 <b>Media Downloader:</b> Tải video MP4 hoặc album ảnh chap truyện (<code>/dl &lt;url&gt;</code>).',
   '• 🎵 <b>TikTok GetLink:</b> Gửi trực tiếp link TikTok hoặc dùng <code>/getlink &lt;url&gt;</code>.',
+  '• 📘 <b>Facebook Video (Public &amp; Private):</b> Gửi trực tiếp link Facebook (Watch, Reel, Group, Share, Story...) hoặc <code>/fb &lt;url&gt;</code>; nạp cookie tài khoản bằng <code>/fbcookie</code> trong chat riêng để tải video private.',
   '• 🎁 <b>Userbot Điểm Danh:</b> Tự động chạy mỗi sáng lúc 08:00 AM qua GitHub Actions Cron.',
   '',
   '🌐 <b>2. QUẢN LÝ WEBSITE:</b>',
@@ -882,6 +896,10 @@ async function handleCallbackQuery(env, cb) {
     return handleActionsCallback(env, cb);
   }
 
+  if (data.startsWith('fb:')) {
+    return handleFacebookCallback(env, cb);
+  }
+
   if (data === 'adm:revoke_all' || /^adm:(ok|no):([a-f0-9-]{16,64})$/i.test(data)) {
     return handleAdminHubCallback(env, cb, data);
   }
@@ -999,9 +1017,9 @@ async function handleMessage(env, msg) {
   if (!chatId || (!text && !hasMedia)) return;
 
   if (text.startsWith('/')) {
-    const firstSpace = text.indexOf(' ');
-    const cmd = (firstSpace === -1 ? text : text.slice(0, firstSpace)).slice(1).split('@')[0].toLowerCase();
-    const arg = firstSpace === -1 ? '' : text.slice(firstSpace + 1).trim();
+    const firstWs = text.search(/\s/);
+    const cmd = (firstWs === -1 ? text : text.slice(0, firstWs)).slice(1).split('@')[0].toLowerCase();
+    const arg = firstWs === -1 ? '' : text.slice(firstWs + 1).trim();
 
     if (cmd === 'start' || cmd === 'help') {
       return sendMessage(env, chatId, HELP_TEXT, {
@@ -1120,19 +1138,28 @@ async function handleMessage(env, msg) {
     if (cmd === 'dl' || cmd === 'download' || cmd === 'tai') {
       if (!arg) {
         return sendMessage(env, chatId, DOWNLOAD_INPUT_PROMPT, {
-          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://hh3dvip.net/tap-85' }
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://fb.watch/... hoặc https://hh3dvip.net/tap-85' }
         });
       }
-      return isTikTokUrl(arg) ? processAndSendTikTok(env, chatId, arg) : processAndSendMedia(env, chatId, arg);
+      if (isTikTokUrl(arg)) return processAndSendTikTok(env, chatId, arg);
+      if (isFacebookUrl(arg)) return processAndSendFacebook(env, chatId, arg, { fromId });
+      return processAndSendMedia(env, chatId, arg);
+    }
+    if (cmd === 'fb' || cmd === 'facebook') {
+      return handleFacebookCommand(env, chatId, arg, msg);
+    }
+    if (cmd === 'fbcookie' || cmd === 'fbcookies') {
+      return handleFacebookCookieCommand(env, chatId, arg, msg);
     }
     if (cmd === 'getlink') {
       if (!arg) {
         return sendMessage(env, chatId, GETLINK_INPUT_PROMPT, {
-          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: https://www.tiktok.com/@user/video/123...' }
+          reply_markup: { force_reply: true, selective: true, input_field_placeholder: 'Ví dụ: link TikTok hoặc Facebook video...' }
         });
       }
-      if (!isTikTokUrl(arg)) return sendMessage(env, chatId, '⚠️ Lệnh /getlink chỉ nhận link TikTok.');
-      return processAndSendTikTok(env, chatId, arg);
+      if (isTikTokUrl(arg)) return processAndSendTikTok(env, chatId, arg);
+      if (isFacebookUrl(arg)) return processAndSendFacebook(env, chatId, arg, { fromId });
+      return sendMessage(env, chatId, '⚠️ Lệnh /getlink chỉ nhận link TikTok hoặc Facebook.');
     }
     if (cmd === 'search' || cmd === 'find' || cmd === 'tim') {
       if (arg) {
@@ -1189,19 +1216,26 @@ async function handleMessage(env, msg) {
   // Reply-to-continue for Antigravity /agy messages
   if (await handleAgyReply(env, msg)) return;
 
-  // ForceReply & Auto TikTok Share
+  // ForceReply & Auto TikTok / Facebook Share
   const replyText = String(msg.reply_to_message?.text || '').trim();
+  if (replyText === FB_COOKIE_INPUT_PROMPT) return handleFacebookCookieReply(env, msg);
+  if (replyText === FB_INPUT_PROMPT) return processAndSendFacebook(env, chatId, text, { fromId });
   if (replyText === ADD_INPUT_PROMPT) return runAddTarget(env, chatId, text);
   if (replyText === DOWNLOAD_INPUT_PROMPT) {
-    return isTikTokUrl(text) ? processAndSendTikTok(env, chatId, text) : processAndSendMedia(env, chatId, text);
+    if (isTikTokUrl(text)) return processAndSendTikTok(env, chatId, text);
+    if (isFacebookUrl(text)) return processAndSendFacebook(env, chatId, text, { fromId });
+    return processAndSendMedia(env, chatId, text);
   }
   if (!replyText) {
     const sharedTikTokUrl = extractTikTokUrl(text);
     if (sharedTikTokUrl) return processAndSendTikTok(env, chatId, sharedTikTokUrl);
+    const sharedFbUrl = extractFacebookUrl(text, msg.entities || msg.caption_entities || []);
+    if (sharedFbUrl) return processAndSendFacebook(env, chatId, sharedFbUrl, { fromId });
   }
   if (replyText === GETLINK_INPUT_PROMPT) {
-    if (!isTikTokUrl(text)) return sendMessage(env, chatId, '⚠️ Link này không phải link TikTok hợp lệ.');
-    return processAndSendTikTok(env, chatId, text);
+    if (isTikTokUrl(text)) return processAndSendTikTok(env, chatId, text);
+    if (isFacebookUrl(text)) return processAndSendFacebook(env, chatId, text, { fromId });
+    return sendMessage(env, chatId, '⚠️ Link này không phải link TikTok hoặc Facebook hợp lệ.');
   }
   if (replyText === SEARCH_TITLE_PROMPT) return runTitleSearch(env, chatId, text, null);
   if (/🔍\s*\[(.*?)\]\s*Nhập tên phim hoặc truyện cần tìm/i.test(replyText)) {
